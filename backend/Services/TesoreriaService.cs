@@ -901,18 +901,41 @@ public class TesoreriaService : ITesoreriaService
             var ventaAsociada = await _context.Ventas
                 .FirstOrDefaultAsync(v => v.EntradaEfectivoOperacionId == opOriginal.Id || v.EntradaTransferenciaOperacionId == opOriginal.Id);
 
+            if (ventaAsociada == null && opOriginal.Observaciones != null && opOriginal.Observaciones.Contains("Venta ID:", StringComparison.OrdinalIgnoreCase))
+            {
+                var idx = opOriginal.Observaciones.IndexOf("Venta ID:", StringComparison.OrdinalIgnoreCase);
+                var tail = opOriginal.Observaciones[(idx + "Venta ID:".Length)..].Trim();
+                if (int.TryParse(tail.Split(' ', ',', ';')[0], out int vId))
+                {
+                    ventaAsociada = await _context.Ventas.FirstOrDefaultAsync(v => v.Id == vId);
+                }
+            }
+
             if (ventaAsociada != null)
             {
-                bool eraEfectivo = ventaAsociada.EntradaEfectivoOperacionId == opOriginal.Id;
+                var cajaDest = opOriginal.CajaDestinoId.HasValue
+                    ? await _context.Cajas.FindAsync(opOriginal.CajaDestinoId.Value)
+                    : null;
+                bool eraTransferencia = ventaAsociada.EntradaTransferenciaOperacionId == opOriginal.Id
+                    || (cajaDest?.Tipo == "TRANSFERENCIAS");
+                bool eraEfectivo = ventaAsociada.EntradaEfectivoOperacionId == opOriginal.Id
+                    || (!eraTransferencia && (opOriginal.Concepto?.Contains("Ventas:", StringComparison.OrdinalIgnoreCase) ?? false));
+
                 if (eraEfectivo)
                 {
-                    ventaAsociada.EntradaEfectivoOperacionId = null;
-                    ventaAsociada.TotalEfectivoIngresado = 0m;
+                    ventaAsociada.TotalEfectivoIngresado = Math.Max(0m, ventaAsociada.TotalEfectivoIngresado - opOriginal.Importe);
+                    if (ventaAsociada.TotalEfectivoIngresado == 0m || ventaAsociada.EntradaEfectivoOperacionId == opOriginal.Id)
+                    {
+                        ventaAsociada.EntradaEfectivoOperacionId = null;
+                    }
                 }
-                if (ventaAsociada.EntradaTransferenciaOperacionId == opOriginal.Id)
+                if (eraTransferencia)
                 {
-                    ventaAsociada.EntradaTransferenciaOperacionId = null;
-                    ventaAsociada.TotalTransferenciaIngresado = 0m;
+                    ventaAsociada.TotalTransferenciaIngresado = Math.Max(0m, ventaAsociada.TotalTransferenciaIngresado - opOriginal.Importe);
+                    if (ventaAsociada.TotalTransferenciaIngresado == 0m || ventaAsociada.EntradaTransferenciaOperacionId == opOriginal.Id)
+                    {
+                        ventaAsociada.EntradaTransferenciaOperacionId = null;
+                    }
                 }
 
                 if (ventaAsociada.Estado == "CERRADA")
@@ -930,7 +953,7 @@ public class TesoreriaService : ITesoreriaService
                     Entidad = "Venta",
                     EntidadId = ventaAsociada.Id.ToString(),
                     FechaHora = DateTime.UtcNow,
-                    Descripcion = $"Reapertura de entrada de {(eraEfectivo ? "efectivo" : "transferencia")} en venta '{ventaAsociada.Nombre}' tras anular Op #{opOriginal.Id}."
+                    Descripcion = $"Reapertura/ajuste de entrada de {(eraTransferencia ? "transferencia" : "efectivo")} (-${opOriginal.Importe:N2}) en venta '{ventaAsociada.Nombre}' tras anular Op #{opOriginal.Id}."
                 });
             }
 

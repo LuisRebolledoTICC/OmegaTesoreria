@@ -302,6 +302,62 @@ public static class DbInitializer
 
         // 4. Reconciliar pagos de Deudas cuya operación bancaria ya fue anulada previamente
         await ReconciliarPagosDeudaConOperacionesAnuladasAsync(context);
+
+        // 5. Reabrir ventas cerradas que todavía tienen saldo pendiente de cobro o entrada
+        await ReabrirVentasCerradasConSaldoPendienteAsync(context);
+    }
+
+    public static async Task ReabrirVentasCerradasConSaldoPendienteAsync(AppDbContext context)
+    {
+        var ventasCerradas = await context.Ventas
+            .Include(v => v.Pedidos)
+                .ThenInclude(p => p.Pagos)
+            .Where(v => v.Estado == "CERRADA")
+            .ToListAsync();
+
+        if (ventasCerradas.Count == 0) return;
+
+        bool huboCambios = false;
+        foreach (var venta in ventasCerradas)
+        {
+            var pedidosValidos = venta.Pedidos.Where(p => p.EstadoEntrega != "CANCELADO").ToList();
+            decimal totalVendido = pedidosValidos.Sum(p => p.TotalPedido);
+            decimal totalEfectivo = pedidosValidos
+                .SelectMany(p => p.Pagos)
+                .Where(pg => pg.MetodoPago == "EFECTIVO")
+                .Sum(pg => pg.Importe);
+            decimal totalTransferencia = pedidosValidos
+                .SelectMany(p => p.Pagos)
+                .Where(pg => pg.MetodoPago == "TRANSFERENCIA")
+                .Sum(pg => pg.Importe);
+
+            decimal saldoPendiente = Math.Max(0m, totalVendido - (totalEfectivo + totalTransferencia));
+            bool faltaEntradaEf = totalEfectivo > venta.TotalEfectivoIngresado;
+            bool faltaEntradaTr = totalTransferencia > venta.TotalTransferenciaIngresado;
+
+            if (saldoPendiente > 0m || faltaEntradaEf || faltaEntradaTr)
+            {
+                venta.Estado = "ABIERTA";
+                venta.FechaCierre = null;
+                venta.CerradoPor = null;
+                huboCambios = true;
+
+                context.Auditoria.Add(new Auditoria
+                {
+                    UsuarioNombre = "Sistema",
+                    Accion = "REAPERTURA_VENTA_SALDO_PENDIENTE",
+                    Entidad = "Venta",
+                    EntidadId = venta.Id.ToString(),
+                    FechaHora = DateTime.UtcNow,
+                    Descripcion = $"Reapertura automática de venta '{venta.Nombre}' (#{venta.Id}) por saldo pendiente de ${saldoPendiente:N2} MXN (conservando entradas previas: Ef=${venta.TotalEfectivoIngresado:N2}, Tr=${venta.TotalTransferenciaIngresado:N2})."
+                });
+            }
+        }
+
+        if (huboCambios)
+        {
+            await context.SaveChangesAsync();
+        }
     }
 
     public static async Task ReconciliarPagosDeudaConOperacionesAnuladasAsync(AppDbContext context)

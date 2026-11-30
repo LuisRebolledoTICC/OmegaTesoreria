@@ -292,6 +292,89 @@ public static class VentasPedidosTests
                 throw new Exception($"Saldos tras cancelación incorrectos: Ef={efSaldo}, Tr={trSaldo}");
         });
 
+        // Test 7: Venta de $500 ($300 ef, $100 tr, $100 pendiente) NO se cierra al ingresar $300+$100; se cierra solo al cobrar e ingresar los $100 restantes
+        int ventaParcialId = 0;
+        int pedidoPendId = 0;
+        await AssertAsync("7. Venta con saldo pendiente ($100) permanece ABIERTA tras ingresar $300 Ef + $100 Tr, y se cierra al cobrar e ingresar los $100 restantes", async () =>
+        {
+            var vPar = await ventasService.CreateVentaAsync(new CreateVentaRequest("Venta Saldo Pendiente", DateTime.UtcNow), "admin");
+            ventaParcialId = vPar.Id;
+
+            var prod = await ventasService.SaveProductoAsync(
+                ventaParcialId,
+                null,
+                new CreateOrUpdateProductoRequest("Platillo", null, 1, new List<CreateOrUpdatePresentacionRequest> { new(null, "Normal", 100m, 1) }),
+                "admin");
+            int presId = prod.Presentaciones.First().Id;
+
+            await ventasService.CreatePedidoAsync(
+                ventaParcialId,
+                new CreatePedidoRequest("P1", null, "ENTREGADO", new List<ItemPedidoRequest> { new(presId, 3) }, new List<PagoPedidoRequest> { new("EFECTIVO", 300m, null) }),
+                "admin");
+            await ventasService.CreatePedidoAsync(
+                ventaParcialId,
+                new CreatePedidoRequest("P2", null, "ENTREGADO", new List<ItemPedidoRequest> { new(presId, 1) }, new List<PagoPedidoRequest> { new("TRANSFERENCIA", 100m, "REF") }),
+                "admin");
+            var p3 = await ventasService.CreatePedidoAsync(
+                ventaParcialId,
+                new CreatePedidoRequest("P3", null, "PENDIENTE", new List<ItemPedidoRequest> { new(presId, 1) }, new List<PagoPedidoRequest>()),
+                "admin");
+            pedidoPendId = p3.Id;
+
+            // Ingresar $300 Ef y $100 Tr
+            await ventasService.RealizarEntradaAsync(
+                ventaParcialId,
+                new RealizarEntradaVentaRequest(cajaEfId, cajaTrId, RegistrarEfectivo: true, RegistrarTransferencia: true),
+                1, "admin");
+
+            var det1 = await ventasService.GetVentaByIdAsync(ventaParcialId)!;
+            if (det1!.Estado != "ABIERTA")
+                throw new Exception($"La venta NO debió cerrarse teniendo $100 pendientes. Estado={det1.Estado}");
+            if (det1.TotalEfectivoIngresado != 300m || det1.TotalTransferenciaIngresado != 100m)
+                throw new Exception($"Ingresos iniciales incorrectos: Ef={det1.TotalEfectivoIngresado}, Tr={det1.TotalTransferenciaIngresado}");
+
+            // Cobrar el pedido pendiente ($100 en Efectivo)
+            await ventasService.UpdateMetodoPagoRapidoAsync(ventaParcialId, pedidoPendId, new UpdateMetodoPagoRapidoRequest("EFECTIVO"), "admin");
+
+            // Ingresar únicamente los $100 adicionales (diferencia)
+            var resRestante = await ventasService.RealizarEntradaAsync(
+                ventaParcialId,
+                new RealizarEntradaVentaRequest(cajaEfId, null, RegistrarEfectivo: true, RegistrarTransferencia: false),
+                1, "admin");
+
+            if (resRestante.ImporteEfectivo != 100m)
+                throw new Exception($"Debió ingresar únicamente la diferencia ($100), ingresó {resRestante.ImporteEfectivo}");
+
+            var det2 = await ventasService.GetVentaByIdAsync(ventaParcialId)!;
+            if (det2!.Estado != "CERRADA" || det2.TotalEfectivoIngresado != 400m || det2.TotalTransferenciaIngresado != 100m)
+                throw new Exception($"Al liquidar los $500 debió cerrar con Ef=400 y Tr=100. Estado={det2.Estado}, Ef={det2.TotalEfectivoIngresado}");
+        });
+
+        // Test 8: Reabrir venta cerrada incorrectamente con saldo pendiente sin reabrir ventas pagadas al 100%
+        await AssertAsync("8. Reabrir venta cerrada con saldo pendiente conserva entradas y deja intactas ventas bien cerradas", async () =>
+        {
+            var vEntity = await context.Ventas.FirstAsync(v => v.Id == ventaParcialId);
+            // Simular que el pedido 3 sigue pendiente pero la venta se había cerrado mal
+            var p3 = await context.Pedidos.Include(p => p.Pagos).FirstAsync(p => p.Id == pedidoPendId);
+            context.PedidoPagos.RemoveRange(p3.Pagos);
+            p3.Pagos.Clear();
+            p3.EstadoPago = "PENDIENTE";
+            vEntity.TotalEfectivoIngresado = 300m;
+            await context.SaveChangesAsync();
+
+            var saldoCajaEfAntes = (await context.Cajas.FirstAsync(c => c.Id == cajaEfId)).SaldoActual;
+            await DbInitializer.ReabrirVentasCerradasConSaldoPendienteAsync(context);
+            var saldoCajaEfDespues = (await context.Cajas.FirstAsync(c => c.Id == cajaEfId)).SaldoActual;
+
+            var vReabierta = await context.Ventas.FirstAsync(v => v.Id == ventaParcialId);
+            if (vReabierta.Estado != "ABIERTA")
+                throw new Exception($"La venta con saldo pendiente debió reabrirse a ABIERTA, está {vReabierta.Estado}");
+            if (vReabierta.TotalEfectivoIngresado != 300m || vReabierta.TotalTransferenciaIngresado != 100m)
+                throw new Exception("Debieron conservarse las entradas previas.");
+            if (saldoCajaEfAntes != saldoCajaEfDespues)
+                throw new Exception("No debió alterarse el saldo de la caja al reabrir la venta.");
+        });
+
         Console.WriteLine("==================================================");
         Console.WriteLine($"Resultados: {passed} superadas, {failed} fallidas.");
         Console.WriteLine("==================================================");

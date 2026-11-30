@@ -544,11 +544,17 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
     }
   };
 
-  // --- Realizar Entrada (independiente por método) ---
+  // --- Realizar Entrada (independiente e incremental por método) ---
+  const getEfectivoPendienteIngresar = () =>
+    ventaDetalle ? Math.max(0, ventaDetalle.metricas.totalEfectivo - ventaDetalle.totalEfectivoIngresado) : 0;
+
+  const getTransferenciaPendienteIngresar = () =>
+    ventaDetalle ? Math.max(0, ventaDetalle.metricas.totalTransferencia - ventaDetalle.totalTransferenciaIngresado) : 0;
+
   const handleOpenRealizarEntrada = () => {
     if (!ventaDetalle) return;
-    const efPendiente = ventaDetalle.metricas.totalEfectivo > 0 && !ventaDetalle.entradaEfectivoOperacionId;
-    const trPendiente = ventaDetalle.metricas.totalTransferencia > 0 && !ventaDetalle.entradaTransferenciaOperacionId;
+    const efPendiente = getEfectivoPendienteIngresar() > 0;
+    const trPendiente = getTransferenciaPendienteIngresar() > 0;
 
     if (!efPendiente && !trPendiente) {
       alert('No hay importes cobrados en efectivo o transferencia pendientes de ingresar a Tesorería.');
@@ -573,8 +579,8 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
   const handleConfirmarEntrada = async () => {
     if (!selectedVentaId || !ventaDetalle) return;
 
-    const efPendiente = ventaDetalle.metricas.totalEfectivo > 0 && !ventaDetalle.entradaEfectivoOperacionId;
-    const trPendiente = ventaDetalle.metricas.totalTransferencia > 0 && !ventaDetalle.entradaTransferenciaOperacionId;
+    const efPendiente = getEfectivoPendienteIngresar() > 0;
+    const trPendiente = getTransferenciaPendienteIngresar() > 0;
     const enviarEf = efPendiente && registrarEfectivoEntrada;
     const enviarTr = trPendiente && registrarTransferenciaEntrada;
 
@@ -842,9 +848,11 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
               <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block">Efectivo</span>
               <span className="text-lg font-black text-emerald-800">${ventaDetalle.metricas.totalEfectivo.toFixed(2)}</span>
               {ventaDetalle.metricas.totalEfectivo > 0 && (
-                <span className={`block text-[10px] font-bold mt-0.5 ${ventaDetalle.entradaEfectivoOperacionId ? 'text-emerald-700' : 'text-amber-700'}`}>
-                  {ventaDetalle.entradaEfectivoOperacionId
-                    ? `✓ Ingresado (Op #${ventaDetalle.entradaEfectivoOperacionId})`
+                <span className={`block text-[10px] font-bold mt-0.5 ${getEfectivoPendienteIngresar() <= 0 ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  {getEfectivoPendienteIngresar() <= 0
+                    ? `✓ Ingresado ($${ventaDetalle.totalEfectivoIngresado.toFixed(2)})`
+                    : ventaDetalle.totalEfectivoIngresado > 0
+                    ? `Ingresado: $${ventaDetalle.totalEfectivoIngresado.toFixed(2)} · Por ingresar: $${getEfectivoPendienteIngresar().toFixed(2)}`
                     : '⏳ Pendiente de entrada'}
                 </span>
               )}
@@ -854,9 +862,11 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
               <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider block">Transferencias</span>
               <span className="text-lg font-black text-blue-800">${ventaDetalle.metricas.totalTransferencia.toFixed(2)}</span>
               {ventaDetalle.metricas.totalTransferencia > 0 && (
-                <span className={`block text-[10px] font-bold mt-0.5 ${ventaDetalle.entradaTransferenciaOperacionId ? 'text-blue-800' : 'text-amber-700'}`}>
-                  {ventaDetalle.entradaTransferenciaOperacionId
-                    ? `✓ Ingresado (Op #${ventaDetalle.entradaTransferenciaOperacionId})`
+                <span className={`block text-[10px] font-bold mt-0.5 ${getTransferenciaPendienteIngresar() <= 0 ? 'text-blue-800' : 'text-amber-700'}`}>
+                  {getTransferenciaPendienteIngresar() <= 0
+                    ? `✓ Ingresado ($${ventaDetalle.totalTransferenciaIngresado.toFixed(2)})`
+                    : ventaDetalle.totalTransferenciaIngresado > 0
+                    ? `Ingresado: $${ventaDetalle.totalTransferenciaIngresado.toFixed(2)} · Por ingresar: $${getTransferenciaPendienteIngresar().toFixed(2)}`
                     : '⏳ Pendiente de entrada'}
                 </span>
               )}
@@ -1605,9 +1615,9 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
                 <span className="text-slate-600">Efectivo cobrado:</span>
                 <div className="text-right">
                   <span className="font-bold text-emerald-700">${ventaDetalle.metricas.totalEfectivo.toFixed(2)}</span>
-                  {ventaDetalle.entradaEfectivoOperacionId && (
+                  {ventaDetalle.totalEfectivoIngresado > 0 && (
                     <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                      ✓ Ingresado (Op #{ventaDetalle.entradaEfectivoOperacionId})
+                      Ingresado: ${ventaDetalle.totalEfectivoIngresado.toFixed(2)}
                     </span>
                   )}
                 </div>
@@ -1616,23 +1626,23 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
                 <span className="text-slate-600">Transferencias cobradas:</span>
                 <div className="text-right">
                   <span className="font-bold text-blue-700">${ventaDetalle.metricas.totalTransferencia.toFixed(2)}</span>
-                  {ventaDetalle.entradaTransferenciaOperacionId && (
+                  {ventaDetalle.totalTransferenciaIngresado > 0 && (
                     <span className="ml-1.5 px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-bold">
-                      ✓ Ingresado (Op #{ventaDetalle.entradaTransferenciaOperacionId})
+                      Ingresado: ${ventaDetalle.totalTransferenciaIngresado.toFixed(2)}
                     </span>
                   )}
                 </div>
               </div>
               {ventaDetalle.metricas.totalPendientePago > 0 && (
-                <div className="flex justify-between text-slate-400 italic">
-                  <span>Pendiente de pago (No entra):</span>
+                <div className="flex justify-between text-amber-700 font-semibold">
+                  <span>Saldo pendiente de cobro en pedidos:</span>
                   <span>${ventaDetalle.metricas.totalPendientePago.toFixed(2)}</span>
                 </div>
               )}
             </div>
 
             <div className="space-y-4">
-              {ventaDetalle.metricas.totalEfectivo > 0 && !ventaDetalle.entradaEfectivoOperacionId && (
+              {getEfectivoPendienteIngresar() > 0 && (
                 <div className={`p-3 rounded-xl border space-y-2.5 ${registrarEfectivoEntrada ? 'bg-emerald-50/40 border-emerald-300' : 'bg-slate-50 border-slate-200 opacity-75'}`}>
                   <label className="flex items-center justify-between gap-2 cursor-pointer">
                     <span className="flex items-center gap-2 text-xs font-bold text-slate-800">
@@ -1645,7 +1655,7 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
                       <span>Registrar entrada de Efectivo</span>
                     </span>
                     <span className="text-xs font-black text-emerald-700">
-                      ${ventaDetalle.metricas.totalEfectivo.toFixed(2)}
+                      ${getEfectivoPendienteIngresar().toFixed(2)}
                     </span>
                   </label>
 
@@ -1672,7 +1682,7 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
                 </div>
               )}
 
-              {ventaDetalle.metricas.totalTransferencia > 0 && !ventaDetalle.entradaTransferenciaOperacionId && (
+              {getTransferenciaPendienteIngresar() > 0 && (
                 <div className={`p-3 rounded-xl border space-y-2.5 ${registrarTransferenciaEntrada ? 'bg-blue-50/40 border-blue-300' : 'bg-slate-50 border-slate-200 opacity-75'}`}>
                   <label className="flex items-center justify-between gap-2 cursor-pointer">
                     <span className="flex items-center gap-2 text-xs font-bold text-slate-800">
@@ -1685,7 +1695,7 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
                       <span>Registrar entrada de Transferencia</span>
                     </span>
                     <span className="text-xs font-black text-blue-700">
-                      ${ventaDetalle.metricas.totalTransferencia.toFixed(2)}
+                      ${getTransferenciaPendienteIngresar().toFixed(2)}
                     </span>
                   </label>
 
@@ -1713,14 +1723,19 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
               )}
 
               {(() => {
-                const efPend = ventaDetalle.metricas.totalEfectivo > 0 && !ventaDetalle.entradaEfectivoOperacionId;
-                const trPend = ventaDetalle.metricas.totalTransferencia > 0 && !ventaDetalle.entradaTransferenciaOperacionId;
-                const seCerrara = (!efPend || registrarEfectivoEntrada) && (!trPend || registrarTransferenciaEntrada);
+                const efPend = getEfectivoPendienteIngresar() > 0;
+                const trPend = getTransferenciaPendienteIngresar() > 0;
+                const tieneSaldoPendientePedidos = ventaDetalle.metricas.totalPendientePago > 0;
+                const seCerrara = !tieneSaldoPendientePedidos && (!efPend || registrarEfectivoEntrada) && (!trPend || registrarTransferenciaEntrada);
                 return (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800">
                     {seCerrara ? (
                       <>
-                        ⚠️ <strong>Aviso:</strong> Al ingresar todos los métodos pendientes, la venta pasará a estado <strong>Cerrada</strong>.
+                        ⚠️ <strong>Aviso:</strong> Al ingresar todos los métodos pendientes, la venta quedará pagada al 100% y pasará a estado <strong>Cerrada</strong>.
+                      </>
+                    ) : tieneSaldoPendientePedidos ? (
+                      <>
+                        ℹ️ <strong>Saldo pendiente (${ventaDetalle.metricas.totalPendientePago.toFixed(2)}):</strong> La venta permanecerá <strong>Abierta</strong> hasta que se cobre e ingrese el importe total.
                       </>
                     ) : (
                       <>

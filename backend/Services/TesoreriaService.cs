@@ -823,6 +823,116 @@ public class TesoreriaService : ITesoreriaService
             }
 
             _context.Operaciones.Add(opReversa);
+            await _context.SaveChangesAsync();
+
+            // Sincronizar con Deudas si la operación anulada corresponde a un pago/abono de deuda
+            var abonoDeuda = await _context.HistorialPagosDeuda
+                .FirstOrDefaultAsync(h => h.OperacionTesoreriaId == opOriginal.Id && h.Estado == "CONFIRMADO");
+
+            if (abonoDeuda != null)
+            {
+                abonoDeuda.Estado = "REVERTIDO";
+                abonoDeuda.OperacionReversaId = opReversa.Id;
+                abonoDeuda.FechaReversion = DateTime.UtcNow;
+                abonoDeuda.RevertidoPor = userName;
+                abonoDeuda.MotivoReversion = $"Anulado desde Movimientos Bancarios: {motivo.Trim()}";
+
+                var asignacion = await _context.AsignacionesActividadDeuda
+                    .Include(a => a.ActividadDeuda)
+                    .Include(a => a.HistorialPagos)
+                    .Include(a => a.Ajustes)
+                    .FirstOrDefaultAsync(a => a.Id == abonoDeuda.AsignacionActividadDeudaId);
+
+                if (asignacion != null)
+                {
+                    decimal importeOriginal = asignacion.ActividadDeuda?.Importe ?? 0m;
+                    decimal abonadoRestante = asignacion.HistorialPagos
+                        .Where(h => h.Id != abonoDeuda.Id && h.Estado == "CONFIRMADO")
+                        .Sum(h => h.Importe);
+                    decimal ajustesRestantes = (asignacion.Ajustes ?? Enumerable.Empty<AjusteDeuda>())
+                        .Where(j => j.Estado == "CONFIRMADO")
+                        .Sum(j => j.Importe);
+
+                    if (asignacion.Estado != "NO_ASISTIO" && (abonadoRestante + ajustesRestantes) < importeOriginal)
+                    {
+                        asignacion.Estado = "PENDIENTE";
+                    }
+
+                    var ultimoAbonoActivo = asignacion.HistorialPagos
+                        .Where(h => h.Id != abonoDeuda.Id && h.Estado == "CONFIRMADO")
+                        .OrderByDescending(h => h.FechaPago)
+                        .ThenByDescending(h => h.Id)
+                        .FirstOrDefault();
+
+                    if (ultimoAbonoActivo != null)
+                    {
+                        asignacion.FormaPago = ultimoAbonoActivo.FormaPago;
+                        asignacion.CajaId = ultimoAbonoActivo.CajaId;
+                        asignacion.OperacionTesoreriaId = ultimoAbonoActivo.OperacionTesoreriaId;
+                        asignacion.FechaPago = ultimoAbonoActivo.FechaPago;
+                        asignacion.RegistradoPagoPor = ultimoAbonoActivo.RegistradoPor;
+                    }
+                    else
+                    {
+                        asignacion.FormaPago = null;
+                        asignacion.CajaId = null;
+                        asignacion.OperacionTesoreriaId = null;
+                        asignacion.FechaPago = null;
+                        asignacion.RegistradoPagoPor = null;
+                    }
+
+                    asignacion.UltimaActualizacion = DateTime.UtcNow;
+                    asignacion.ActualizadoPor = userName;
+                }
+
+                _context.Auditoria.Add(new Auditoria
+                {
+                    UsuarioId = userId,
+                    UsuarioNombre = userName,
+                    Accion = "SINCRONIZAR_REVERSION_DEUDA",
+                    Entidad = "HistorialPagoDeuda",
+                    EntidadId = abonoDeuda.Id.ToString(),
+                    FechaHora = DateTime.UtcNow,
+                    Descripcion = $"Reversión sincronizada en Deudas para abono #{abonoDeuda.Id} tras anular Op #{opOriginal.Id} (Reversa #{opReversa.Id})."
+                });
+            }
+
+            // Sincronizar con Ventas si la operación anulada corresponde a una entrada de efectivo o transferencia de una venta
+            var ventaAsociada = await _context.Ventas
+                .FirstOrDefaultAsync(v => v.EntradaEfectivoOperacionId == opOriginal.Id || v.EntradaTransferenciaOperacionId == opOriginal.Id);
+
+            if (ventaAsociada != null)
+            {
+                bool eraEfectivo = ventaAsociada.EntradaEfectivoOperacionId == opOriginal.Id;
+                if (eraEfectivo)
+                {
+                    ventaAsociada.EntradaEfectivoOperacionId = null;
+                    ventaAsociada.TotalEfectivoIngresado = 0m;
+                }
+                if (ventaAsociada.EntradaTransferenciaOperacionId == opOriginal.Id)
+                {
+                    ventaAsociada.EntradaTransferenciaOperacionId = null;
+                    ventaAsociada.TotalTransferenciaIngresado = 0m;
+                }
+
+                if (ventaAsociada.Estado == "CERRADA")
+                {
+                    ventaAsociada.Estado = "ABIERTA";
+                    ventaAsociada.FechaCierre = null;
+                    ventaAsociada.CerradoPor = null;
+                }
+
+                _context.Auditoria.Add(new Auditoria
+                {
+                    UsuarioId = userId,
+                    UsuarioNombre = userName,
+                    Accion = "SINCRONIZAR_REVERSION_ENTRADA_VENTA",
+                    Entidad = "Venta",
+                    EntidadId = ventaAsociada.Id.ToString(),
+                    FechaHora = DateTime.UtcNow,
+                    Descripcion = $"Reapertura de entrada de {(eraEfectivo ? "efectivo" : "transferencia")} en venta '{ventaAsociada.Nombre}' tras anular Op #{opOriginal.Id}."
+                });
+            }
 
             _context.Auditoria.Add(new Auditoria
             {

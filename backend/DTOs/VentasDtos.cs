@@ -151,7 +151,10 @@ public record PagoPedidoRequest(
 public record UpdateEstadoEntregaRequest(string EstadoEntrega); // "PENDIENTE", "ENTREGADO", "CANCELADO"
 
 public record RealizarEntradaVentaRequest(
-    int CajaEfectivoId // Caja de destino para los pagos en efectivo
+    int? CajaEfectivoId = null,
+    int? CajaTransferenciaId = null,
+    bool RegistrarEfectivo = true,
+    bool RegistrarTransferencia = true
 );
 
 public record RealizarEntradaVentaResultDto(

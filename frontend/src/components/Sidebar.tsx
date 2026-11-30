@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { PerfilModal } from './PerfilModal';
+import { InstallPwaSection } from './InstallPwaSection';
 
 export type ActiveTab =
   | 'inicio'
@@ -417,6 +418,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* 3. Mobile User Profile & Logout - Anclado al fondo */}
         <div className="relative shrink-0 p-4 border-t border-slate-800 bg-slate-950/60 space-y-3">
+          <InstallPwaSection variant="sidebar" />
           {showMobileUserMenu && (
             <div className="bg-slate-800 border border-slate-700 rounded-xl py-1.5 shadow-xl">
               <button

@@ -285,6 +285,99 @@ public static class DeudasEventosTests
             if (!rejected) throw new Exception("Se permitió un ajuste superior al saldo pendiente.");
         });
 
+        // Test 13: Anular movimiento bancario desde TesoreriaService sincroniza Deudas (abonos parciales múltiples)
+        var tesoreriaService = new TesoreriaService(context);
+        int actSyncId = 0;
+        int asigSyncId = 0;
+        int abono1OpId = 0;
+        await AssertAsync("13. Anular movimiento bancario desde TesoreriaService revierte abono específico en Deudas (pagos parciales)", async () =>
+        {
+            var saldoEfAntes = (await context.Cajas.FirstAsync(x => x.Id == cajaEfectivo.Id)).SaldoActual;
+            var saldoTrAntes = (await context.Cajas.FirstAsync(x => x.Id == cajaTransf.Id)).SaldoActual;
+
+            var actSync = await service.CreateActividadAsync(new CreateActividadDeudaRequest("Actividad Sync", 1000m, DateTime.UtcNow, "Sync test"), "admin");
+            actSyncId = actSync.Id;
+            var asigSync = await context.AsignacionesActividadDeuda.FirstAsync(a => a.ActividadDeudaId == actSyncId && a.UsuarioId == userOmega.Id);
+            asigSyncId = asigSync.Id;
+
+            var r1 = await service.RegistrarPagoAsync(asigSyncId, new RegistrarPagoDeudaRequest(300m, "EFECTIVO", cajaEfectivo.Id, DateTime.UtcNow), 1, "admin", true);
+            abono1OpId = r1.Abonos!.First().OperacionTesoreriaId;
+            await service.RegistrarPagoAsync(asigSyncId, new RegistrarPagoDeudaRequest(200m, "TRANSFERENCIA", cajaTransf.Id, DateTime.UtcNow), 1, "admin", true);
+
+            // Anular el primer pago ($300) directamente desde Movimientos Bancarios (TesoreriaService)
+            await tesoreriaService.AnularOperacionAsync(abono1OpId, "Caja equivocada", 1, "admin");
+
+            var det = await service.GetDetalleUsuarioAsync(userOmega.Id);
+            var asigActual = det!.Actividades.First(a => a.Id == asigSyncId);
+
+            if (asigActual.SaldoPendiente != 800m)
+                throw new Exception($"Saldo pendiente esperado 800, obtenido {asigActual.SaldoPendiente}");
+            if (asigActual.TotalAbonado != 200m)
+                throw new Exception($"Total abonado esperado 200, obtenido {asigActual.TotalAbonado}");
+
+            var ab1 = asigActual.Abonos!.First(x => x.OperacionTesoreriaId == abono1OpId);
+            if (ab1.Estado != "REVERTIDO")
+                throw new Exception($"El abono #1 debió quedar REVERTIDO, está {ab1.Estado}");
+
+            var saldoEfDespues = (await context.Cajas.FirstAsync(x => x.Id == cajaEfectivo.Id)).SaldoActual;
+            var saldoTrDespues = (await context.Cajas.FirstAsync(x => x.Id == cajaTransf.Id)).SaldoActual;
+            if (saldoEfDespues != saldoEfAntes)
+                throw new Exception($"Caja efectivo debió quedar en {saldoEfAntes}, quedó {saldoEfDespues}");
+            if (saldoTrDespues != saldoTrAntes + 200m)
+                throw new Exception($"Caja transferencia debió conservar los +200");
+
+            // Idempotencia: intentar anular de nuevo falla
+            bool dupBlocked = false;
+            try { await tesoreriaService.AnularOperacionAsync(abono1OpId, "Intento doble", 1, "admin"); }
+            catch (InvalidOperationException) { dupBlocked = true; }
+            if (!dupBlocked) throw new Exception("Se permitió anular dos veces la misma operación.");
+        });
+
+        // Test 14: Reconciliación automática del caso ya ocurrido en producción (Op anulada + abono aún CONFIRMADO)
+        await AssertAsync("14. Reconciliación corrige pago inconsistente con operación ya anulada sin duplicar devolución en caja", async () =>
+        {
+            var rNuevo = await service.RegistrarPagoAsync(asigSyncId, new RegistrarPagoDeudaRequest(300m, "EFECTIVO", cajaEfectivo.Id, DateTime.UtcNow), 1, "admin", true);
+            var abonoNuevo = rNuevo.Abonos!.First(x => x.Estado == "CONFIRMADO" && x.FormaPago == "EFECTIVO");
+
+            // Simular estado inconsistente previo: operación marcada ANULADA, caja ya restada, pero HistorialPagoDeuda quedó CONFIRMADO
+            var op = await context.Operaciones.FirstAsync(o => o.Id == abonoNuevo.OperacionTesoreriaId);
+            op.Estado = "ANULADA";
+            var cEf = await context.Cajas.FirstAsync(c => c.Id == cajaEfectivo.Id);
+            cEf.SaldoActual -= 300m;
+            var opRevSimulada = new Operacion
+            {
+                TipoOperacion = "REVERSA",
+                OperacionRelacionadaId = op.Id,
+                CajaOrigenId = cEf.Id,
+                Importe = 300m,
+                Concepto = "Reversa previa",
+                Descripcion = "Anulado previamente en prod",
+                Estado = "CONFIRMADA",
+                UsuarioId = 1,
+                UsuarioNombre = "admin",
+                FechaOperacion = DateTime.UtcNow,
+                FechaRegistro = DateTime.UtcNow
+            };
+            context.Operaciones.Add(opRevSimulada);
+            await context.SaveChangesAsync();
+
+            var saldoEfAntesReconciliar = cEf.SaldoActual;
+            var opsAntesReconciliar = await context.Operaciones.CountAsync();
+
+            await DbInitializer.ReconciliarPagosDeudaConOperacionesAnuladasAsync(context);
+            // Segunda llamada debe ser 100% idempotente
+            await DbInitializer.ReconciliarPagosDeudaConOperacionesAnuladasAsync(context);
+
+            var abonoCorregido = await context.HistorialPagosDeuda.FirstAsync(h => h.Id == abonoNuevo.Id);
+            if (abonoCorregido.Estado != "REVERTIDO")
+                throw new Exception($"El abono debió quedar REVERTIDO tras reconciliación, está {abonoCorregido.Estado}");
+
+            var saldoEfDespuesReconciliar = (await context.Cajas.FirstAsync(c => c.Id == cajaEfectivo.Id)).SaldoActual;
+            var opsDespuesReconciliar = await context.Operaciones.CountAsync();
+            if (saldoEfDespuesReconciliar != saldoEfAntesReconciliar || opsDespuesReconciliar != opsAntesReconciliar)
+                throw new Exception("La reconciliación no debía alterar cajas ni crear nuevas operaciones.");
+        });
+
         Console.WriteLine("==================================================");
         Console.WriteLine($"Resultados: {passed} superadas, {failed} fallidas.");
         Console.WriteLine("==================================================");

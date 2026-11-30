@@ -680,8 +680,7 @@ public class VentasService : IVentasService
                 .FirstOrDefaultAsync(v => v.Id == ventaId)
                 ?? throw new InvalidOperationException("Venta no encontrada.");
 
-            // Idempotencia: Verificar que no se haya cerrado ni enviado a Tesorería previamente
-            if (venta.Estado == "CERRADA" || venta.EntradaEfectivoOperacionId.HasValue || venta.EntradaTransferenciaOperacionId.HasValue)
+            if (venta.Estado == "CERRADA")
             {
                 throw new InvalidOperationException("Esta venta ya ha sido cerrada e ingresada a Tesorería previamente.");
             }
@@ -705,23 +704,55 @@ public class VentasService : IVentasService
                 throw new InvalidOperationException("No hay importes cobrados en efectivo o transferencia para realizar una entrada en Tesorería.");
             }
 
-            int? opEfectivoId = null;
-            int? opTransferenciaId = null;
+            bool solicitarEfectivo = request.RegistrarEfectivo;
+            bool solicitarTransferencia = request.RegistrarTransferencia;
+
+            if (!solicitarEfectivo && !solicitarTransferencia)
+            {
+                throw new InvalidOperationException("Debes seleccionar al menos un método (Efectivo o Transferencia) para registrar la entrada.");
+            }
+
+            // Idempotencia independiente por método
+            if (solicitarEfectivo && venta.EntradaEfectivoOperacionId.HasValue)
+            {
+                throw new InvalidOperationException("La entrada de efectivo de esta venta ya fue registrada previamente.");
+            }
+            if (solicitarTransferencia && venta.EntradaTransferenciaOperacionId.HasValue)
+            {
+                throw new InvalidOperationException("La entrada de transferencia de esta venta ya fue registrada previamente.");
+            }
+
+            bool ingresarEfectivoAhora = solicitarEfectivo && totalEfectivo > 0;
+            bool ingresarTransferenciaAhora = solicitarTransferencia && totalTransferencia > 0;
+
+            if (!ingresarEfectivoAhora && !ingresarTransferenciaAhora)
+            {
+                throw new InvalidOperationException("El método seleccionado no tiene importes cobrados pendientes de ingresar.");
+            }
+
+            int? opEfectivoId = venta.EntradaEfectivoOperacionId;
+            int? opTransferenciaId = venta.EntradaTransferenciaOperacionId;
+            decimal efectivoIngresadoAhora = 0m;
+            decimal transferenciaIngresadaAhora = 0m;
 
             // Entrada 1: Efectivo (en la caja de efectivo elegida por el usuario)
-            if (totalEfectivo > 0)
+            if (ingresarEfectivoAhora)
             {
-                var cajaEfectivo = await _context.Cajas.FirstOrDefaultAsync(c => c.Id == request.CajaEfectivoId)
+                if (!request.CajaEfectivoId.HasValue || request.CajaEfectivoId.Value <= 0)
+                    throw new InvalidOperationException("Debes seleccionar una caja de efectivo válida.");
+
+                var cajaEfectivo = await _context.Cajas.FirstOrDefaultAsync(c => c.Id == request.CajaEfectivoId.Value)
                     ?? throw new InvalidOperationException("La caja de efectivo seleccionada no existe.");
 
+                if (!cajaEfectivo.Activa)
+                    throw new InvalidOperationException("La caja de efectivo seleccionada no está activa.");
+
                 if (cajaEfectivo.Tipo == "TRANSFERENCIAS")
-                {
                     throw new InvalidOperationException("La caja seleccionada para efectivo no puede ser una caja bancaria/digital.");
-                }
 
                 var entradaEfReq = new EntradaRequest
                 {
-                    CajaId = request.CajaEfectivoId,
+                    CajaId = cajaEfectivo.Id,
                     Importe = totalEfectivo,
                     Concepto = $"Ingreso por Ventas: {venta.Nombre}",
                     Descripcion = $"Ingreso por recaudación de venta '{venta.Nombre}' del {venta.FechaVenta:dd/MM/yyyy} (Efectivo cobrado)",
@@ -730,13 +761,29 @@ public class VentasService : IVentasService
 
                 var opEf = await _tesoreriaService.RegistrarEntradaAsync(entradaEfReq, userId, userName);
                 opEfectivoId = opEf.Id;
+                efectivoIngresadoAhora = totalEfectivo;
+                venta.EntradaEfectivoOperacionId = opEf.Id;
+                venta.TotalEfectivoIngresado = totalEfectivo;
             }
 
-            // Entrada 2: Transferencia (en la cuenta o caja bancaria de transferencias)
-            if (totalTransferencia > 0)
+            // Entrada 2: Transferencia (en la caja bancaria/transferencias seleccionada o activa por defecto)
+            if (ingresarTransferenciaAhora)
             {
-                var cajaTransf = await _context.Cajas.FirstOrDefaultAsync(c => c.Tipo == "TRANSFERENCIAS" && c.Activa)
-                    ?? throw new InvalidOperationException("No se encontró una caja activa de tipo 'TRANSFERENCIAS' para registrar los pagos digitales.");
+                Caja? cajaTransf = null;
+                if (request.CajaTransferenciaId.HasValue && request.CajaTransferenciaId.Value > 0)
+                {
+                    cajaTransf = await _context.Cajas.FirstOrDefaultAsync(c => c.Id == request.CajaTransferenciaId.Value)
+                        ?? throw new InvalidOperationException("La caja de transferencias seleccionada no existe.");
+                    if (!cajaTransf.Activa)
+                        throw new InvalidOperationException("La caja de transferencias seleccionada no está activa.");
+                    if (cajaTransf.Tipo != "TRANSFERENCIAS")
+                        throw new InvalidOperationException("La caja seleccionada para transferencias debe ser de tipo 'TRANSFERENCIAS'.");
+                }
+                else
+                {
+                    cajaTransf = await _context.Cajas.FirstOrDefaultAsync(c => c.Tipo == "TRANSFERENCIAS" && c.Activa)
+                        ?? throw new InvalidOperationException("No se encontró una caja activa de tipo 'TRANSFERENCIAS' para registrar los pagos digitales.");
+                }
 
                 var entradaTrReq = new EntradaRequest
                 {
@@ -749,16 +796,21 @@ public class VentasService : IVentasService
 
                 var opTr = await _tesoreriaService.RegistrarEntradaAsync(entradaTrReq, userId, userName);
                 opTransferenciaId = opTr.Id;
+                transferenciaIngresadaAhora = totalTransferencia;
+                venta.EntradaTransferenciaOperacionId = opTr.Id;
+                venta.TotalTransferenciaIngresado = totalTransferencia;
             }
 
-            // Cierre y bloqueo definitivo de la venta
-            venta.Estado = "CERRADA";
-            venta.FechaCierre = DateTime.UtcNow;
-            venta.CerradoPor = userName;
-            venta.EntradaEfectivoOperacionId = opEfectivoId;
-            venta.EntradaTransferenciaOperacionId = opTransferenciaId;
-            venta.TotalEfectivoIngresado = totalEfectivo;
-            venta.TotalTransferenciaIngresado = totalTransferencia;
+            // Cerrar la venta únicamente cuando todos los métodos con importe > 0 tengan su entrada registrada
+            bool efectivoCompleto = totalEfectivo <= 0 || venta.EntradaEfectivoOperacionId.HasValue;
+            bool transferenciaCompleta = totalTransferencia <= 0 || venta.EntradaTransferenciaOperacionId.HasValue;
+
+            if (efectivoCompleto && transferenciaCompleta)
+            {
+                venta.Estado = "CERRADA";
+                venta.FechaCierre = DateTime.UtcNow;
+                venta.CerradoPor = userName;
+            }
 
             _context.Auditoria.Add(new Auditoria
             {
@@ -768,19 +820,23 @@ public class VentasService : IVentasService
                 Entidad = "Venta",
                 EntidadId = venta.Id.ToString(),
                 FechaHora = DateTime.UtcNow,
-                Descripcion = $"Cierre e ingreso a Tesorería de venta '{venta.Nombre}'. Efectivo: ${totalEfectivo:N2}, Transferencias: ${totalTransferencia:N2}"
+                Descripcion = $"Ingreso a Tesorería de venta '{venta.Nombre}' ({venta.Estado}). Efectivo ingresado: ${efectivoIngresadoAhora:N2}, Transferencias ingresadas: ${transferenciaIngresadaAhora:N2}"
             });
 
             await _context.SaveChangesAsync();
             await tx.CommitAsync();
 
+            string msg = venta.Estado == "CERRADA"
+                ? $"Entrada realizada exitosamente y venta cerrada. Efectivo ingresado: ${efectivoIngresadoAhora:N2}, Transferencia ingresada: ${transferenciaIngresadaAhora:N2}"
+                : $"Entrada parcial registrada correctamente (Efectivo: ${efectivoIngresadoAhora:N2}, Transferencia: ${transferenciaIngresadaAhora:N2}). El método pendiente podrá ingresarse posteriormente.";
+
             return new RealizarEntradaVentaResultDto(
                 true,
-                $"Entrada realizada exitosamente y venta cerrada. Efectivo: ${totalEfectivo:N2}, Transferencia: ${totalTransferencia:N2}",
+                msg,
                 opEfectivoId,
-                totalEfectivo,
+                efectivoIngresadoAhora,
                 opTransferenciaId,
-                totalTransferencia
+                transferenciaIngresadaAhora
             );
         }
         catch

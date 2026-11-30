@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using OmegaTesoreria.Api.Data;
 using OmegaTesoreria.Api.DTOs;
+using OmegaTesoreria.Api.Models;
 using OmegaTesoreria.Api.Services;
 
 namespace OmegaTesoreria.Api.Tests;
@@ -202,6 +203,93 @@ public static class VentasPedidosTests
 
             if (hotDogs != 6 || refrescos != 1)
                 throw new Exception($"Tras cancelar esperado Hot dogs=6, Refrescos=1; obtenido Hot dogs={hotDogs}, Refrescos={refrescos}");
+        });
+
+        // Test 5 & 6: Entradas separadas de Efectivo y Transferencia en Ventas y cancelación individual
+        int ventaSepId = 0;
+        int cajaEfId = 0;
+        int cajaTrId = 0;
+        int opTrId = 0;
+        await AssertAsync("5. Registrar entrada de Efectivo ($300) y Transferencia ($200) por separado en Ventas", async () =>
+        {
+            var cEf = new Caja { Nombre = "Caja Efectivo Venta", Tipo = "EFECTIVO", Activa = true, SaldoActual = 0m };
+            var cTr = new Caja { Nombre = "Banco Transferencias", Tipo = "TRANSFERENCIAS", Activa = true, SaldoActual = 0m };
+            context.Cajas.AddRange(cEf, cTr);
+            await context.SaveChangesAsync();
+            cajaEfId = cEf.Id;
+            cajaTrId = cTr.Id;
+
+            var vSep = await ventasService.CreateVentaAsync(new CreateVentaRequest("Venta Mixta", DateTime.UtcNow), "admin");
+            ventaSepId = vSep.Id;
+
+            var prod = await ventasService.SaveProductoAsync(
+                ventaSepId,
+                null,
+                new CreateOrUpdateProductoRequest("Combo", null, 1, new List<CreateOrUpdatePresentacionRequest> { new(null, "Única", 100m, 1) }),
+                "admin");
+            int presId = prod.Presentaciones.First().Id;
+
+            await ventasService.CreatePedidoAsync(
+                ventaSepId,
+                new CreatePedidoRequest("Ef", null, "ENTREGADO", new List<ItemPedidoRequest> { new(presId, 3) }, new List<PagoPedidoRequest> { new("EFECTIVO", 300m, null) }),
+                "admin");
+
+            await ventasService.CreatePedidoAsync(
+                ventaSepId,
+                new CreatePedidoRequest("Tr", null, "ENTREGADO", new List<ItemPedidoRequest> { new(presId, 2) }, new List<PagoPedidoRequest> { new("TRANSFERENCIA", 200m, "SPEI-1") }),
+                "admin");
+
+            // 1) Ingresar solo Efectivo
+            var resEf = await ventasService.RealizarEntradaAsync(
+                ventaSepId,
+                new RealizarEntradaVentaRequest(cajaEfId, null, RegistrarEfectivo: true, RegistrarTransferencia: false),
+                1, "admin");
+
+            if (resEf.ImporteEfectivo != 300m || resEf.ImporteTransferencia != 0m)
+                throw new Exception($"Importes inesperados en entrada solo efectivo: Ef={resEf.ImporteEfectivo}, Tr={resEf.ImporteTransferencia}");
+
+            var det1 = await ventasService.GetVentaByIdAsync(ventaSepId)!;
+            if (det1!.Estado != "ABIERTA" || !det1.EntradaEfectivoOperacionId.HasValue || det1.EntradaTransferenciaOperacionId.HasValue)
+                throw new Exception($"La venta debía seguir ABIERTA con solo efectivo ingresado. Estado={det1.Estado}");
+
+            // Evitar duplicado de entrada de efectivo
+            bool dupEf = false;
+            try
+            {
+                await ventasService.RealizarEntradaAsync(ventaSepId, new RealizarEntradaVentaRequest(cajaEfId, null, true, false), 1, "admin");
+            }
+            catch (InvalidOperationException) { dupEf = true; }
+            if (!dupEf) throw new Exception("Se permitió duplicar la entrada de efectivo.");
+
+            // 2) Ingresar después Transferencia -> cierra venta
+            var resTr = await ventasService.RealizarEntradaAsync(
+                ventaSepId,
+                new RealizarEntradaVentaRequest(null, cajaTrId, RegistrarEfectivo: false, RegistrarTransferencia: true),
+                1, "admin");
+            opTrId = resTr.OperacionTransferenciaId ?? 0;
+
+            var det2 = await ventasService.GetVentaByIdAsync(ventaSepId)!;
+            if (det2!.Estado != "CERRADA" || !det2.EntradaTransferenciaOperacionId.HasValue)
+                throw new Exception($"La venta debía pasar a CERRADA tras ingresar transferencia. Estado={det2.Estado}");
+
+            var efFinal = (await context.Cajas.FirstAsync(c => c.Id == cajaEfId)).SaldoActual;
+            var trFinal = (await context.Cajas.FirstAsync(c => c.Id == cajaTrId)).SaldoActual;
+            if (efFinal != 300m || trFinal != 200m)
+                throw new Exception($"Saldos de caja incorrectos: Ef={efFinal}, Tr={trFinal}");
+        });
+
+        await AssertAsync("6. Cancelar entrada de Transferencia revierte únicamente los $200 de transferencia", async () =>
+        {
+            await tesoreriaService.AnularOperacionAsync(opTrId, "Error en cuenta bancaria", 1, "admin");
+
+            var det = await ventasService.GetVentaByIdAsync(ventaSepId)!;
+            if (det!.Estado != "ABIERTA" || !det.EntradaEfectivoOperacionId.HasValue || det.EntradaTransferenciaOperacionId.HasValue)
+                throw new Exception($"Tras cancelar transferencia, Estado={det.Estado}, EfOp={det.EntradaEfectivoOperacionId}, TrOp={det.EntradaTransferenciaOperacionId}");
+
+            var efSaldo = (await context.Cajas.FirstAsync(c => c.Id == cajaEfId)).SaldoActual;
+            var trSaldo = (await context.Cajas.FirstAsync(c => c.Id == cajaTrId)).SaldoActual;
+            if (efSaldo != 300m || trSaldo != 0m)
+                throw new Exception($"Saldos tras cancelación incorrectos: Ef={efSaldo}, Tr={trSaldo}");
         });
 
         Console.WriteLine("==================================================");

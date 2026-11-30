@@ -299,6 +299,102 @@ public static class DbInitializer
             await context.Cajas.AddRangeAsync(cajas);
             await context.SaveChangesAsync();
         }
+
+        // 4. Reconciliar pagos de Deudas cuya operación bancaria ya fue anulada previamente
+        await ReconciliarPagosDeudaConOperacionesAnuladasAsync(context);
+    }
+
+    public static async Task ReconciliarPagosDeudaConOperacionesAnuladasAsync(AppDbContext context)
+    {
+        var pagosInconsistentes = await context.HistorialPagosDeuda
+            .Where(h => h.Estado == "CONFIRMADO")
+            .Join(
+                context.Operaciones.Where(o => o.Estado == "ANULADA"),
+                h => h.OperacionTesoreriaId,
+                o => o.Id,
+                (h, o) => new { Abono = h, OperacionAnulada = o }
+            )
+            .ToListAsync();
+
+        if (pagosInconsistentes.Count == 0) return;
+
+        foreach (var item in pagosInconsistentes)
+        {
+            var abono = item.Abono;
+            var opAnulada = item.OperacionAnulada;
+
+            var opReversa = await context.Operaciones
+                .FirstOrDefaultAsync(o => o.OperacionRelacionadaId == opAnulada.Id && o.TipoOperacion == "REVERSA");
+
+            // No se modifican saldos de cajas ni se generan nuevas operaciones porque OpAnulada ya fue revertida.
+            abono.Estado = "REVERTIDO";
+            abono.OperacionReversaId = opReversa?.Id;
+            abono.FechaReversion = opReversa?.FechaRegistro ?? DateTime.UtcNow;
+            abono.RevertidoPor = string.IsNullOrWhiteSpace(opReversa?.UsuarioNombre) ? "Sistema" : opReversa.UsuarioNombre;
+            abono.MotivoReversion = string.IsNullOrWhiteSpace(opReversa?.Descripcion)
+                ? $"Sincronización automática: movimiento bancario #{opAnulada.Id} ya estaba anulado."
+                : opReversa.Descripcion;
+
+            var asignacion = await context.AsignacionesActividadDeuda
+                .Include(a => a.ActividadDeuda)
+                .Include(a => a.HistorialPagos)
+                .Include(a => a.Ajustes)
+                .FirstOrDefaultAsync(a => a.Id == abono.AsignacionActividadDeudaId);
+
+            if (asignacion != null)
+            {
+                decimal importeOriginal = asignacion.ActividadDeuda?.Importe ?? 0m;
+                decimal abonadoRestante = asignacion.HistorialPagos
+                    .Where(h => h.Id != abono.Id && h.Estado == "CONFIRMADO")
+                    .Sum(h => h.Importe);
+                decimal ajustesRestantes = (asignacion.Ajustes ?? Enumerable.Empty<AjusteDeuda>())
+                    .Where(j => j.Estado == "CONFIRMADO")
+                    .Sum(j => j.Importe);
+
+                if (asignacion.Estado != "NO_ASISTIO" && (abonadoRestante + ajustesRestantes) < importeOriginal)
+                {
+                    asignacion.Estado = "PENDIENTE";
+                }
+
+                var ultimoAbonoActivo = asignacion.HistorialPagos
+                    .Where(h => h.Id != abono.Id && h.Estado == "CONFIRMADO")
+                    .OrderByDescending(h => h.FechaPago)
+                    .ThenByDescending(h => h.Id)
+                    .FirstOrDefault();
+
+                if (ultimoAbonoActivo != null)
+                {
+                    asignacion.FormaPago = ultimoAbonoActivo.FormaPago;
+                    asignacion.CajaId = ultimoAbonoActivo.CajaId;
+                    asignacion.OperacionTesoreriaId = ultimoAbonoActivo.OperacionTesoreriaId;
+                    asignacion.FechaPago = ultimoAbonoActivo.FechaPago;
+                    asignacion.RegistradoPagoPor = ultimoAbonoActivo.RegistradoPor;
+                }
+                else
+                {
+                    asignacion.FormaPago = null;
+                    asignacion.CajaId = null;
+                    asignacion.OperacionTesoreriaId = null;
+                    asignacion.FechaPago = null;
+                    asignacion.RegistradoPagoPor = null;
+                }
+
+                asignacion.UltimaActualizacion = DateTime.UtcNow;
+                asignacion.ActualizadoPor = "Sistema (Reconciliación)";
+            }
+
+            context.Auditoria.Add(new Auditoria
+            {
+                UsuarioNombre = "Sistema",
+                Accion = "RECONCILIACION_PAGO_DEUDA_ANULADO",
+                Entidad = "HistorialPagoDeuda",
+                EntidadId = abono.Id.ToString(),
+                FechaHora = DateTime.UtcNow,
+                Descripcion = $"Se reconcilió abono #{abono.Id} (${abono.Importe:N2}) con Op #{opAnulada.Id} ya anulada (Reversa #{opReversa?.Id}) sin alterar saldo de caja."
+            });
+        }
+
+        await context.SaveChangesAsync();
     }
 
     private static async Task AddColumnIfNotExistsAsync(AppDbContext context, string tableName, string columnName, string columnDefinition)

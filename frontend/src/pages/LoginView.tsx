@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Shield, KeyRound, User as UserIcon, AlertCircle, ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { InstallPwaSection } from '../components/InstallPwaSection';
 
 export const LoginView: React.FC = () => {
   const { login } = useAuth();
@@ -93,6 +94,8 @@ export const LoginView: React.FC = () => {
             <span>{loading ? 'Validando...' : 'Iniciar Sesión'}</span>
             <ArrowRight className="w-4 h-4 text-amber-400" />
           </button>
+
+          <InstallPwaSection variant="login" />
         </form>
       </div>
     </div>

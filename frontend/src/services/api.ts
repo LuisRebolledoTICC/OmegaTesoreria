@@ -603,11 +603,19 @@ export const api = {
     await handleResponse(res);
   },
 
-  async realizarEntradaVenta(ventaId: number, cajaEfectivoId: number): Promise<RealizarEntradaVentaResult> {
+  async realizarEntradaVenta(
+    ventaId: number,
+    data: {
+      cajaEfectivoId?: number | null;
+      cajaTransferenciaId?: number | null;
+      registrarEfectivo: boolean;
+      registrarTransferencia: boolean;
+    }
+  ): Promise<RealizarEntradaVentaResult> {
     const res = await apiFetch(`${API_BASE_URL}/ventas/${ventaId}/realizar-entrada`, {
       method: 'POST',
       headers: getHeaders(),
-      body: JSON.stringify({ cajaEfectivoId }),
+      body: JSON.stringify(data),
     });
     return handleResponse<RealizarEntradaVentaResult>(res);
   },

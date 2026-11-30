@@ -88,7 +88,7 @@ const MainLayout: React.FC = () => {
   useEffect(() => {
     const syncModalBodyLock = () => {
       const hasOpenModal = document.querySelector(
-        '.fixed.inset-0.z-50, .fixed.inset-0.z-\\[60\\]'
+        '.fixed.inset-0.z-50, .fixed.inset-0.z-\\[60\\], .fixed.inset-0.z-\\[70\\]'
       ) !== null;
       document.body.classList.toggle('omega-modal-open', hasOpenModal || isMobileMenuOpen);
     };

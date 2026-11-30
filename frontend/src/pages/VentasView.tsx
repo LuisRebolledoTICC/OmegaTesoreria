@@ -73,12 +73,18 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
   const [guardandoPedido, setGuardandoPedido] = useState(false);
   const [pedidoError, setPedidoError] = useState<string | null>(null);
 
-  // Modal: Realizar Entrada
+  // Modal: Realizar Entrada (independiente por Efectivo y Transferencia)
   const [showEntradaModal, setShowEntradaModal] = useState(false);
   const [cajaEfectivoDestinoId, setCajaEfectivoDestinoId] = useState<number>(() => {
     const efCajas = cajas.filter((c) => c.activa && c.tipo !== 'TRANSFERENCIAS');
     return efCajas.length > 0 ? efCajas[0].id : 0;
   });
+  const [cajaTransferenciaDestinoId, setCajaTransferenciaDestinoId] = useState<number>(() => {
+    const trCajas = cajas.filter((c) => c.activa && c.tipo === 'TRANSFERENCIAS');
+    return trCajas.length > 0 ? trCajas[0].id : 0;
+  });
+  const [registrarEfectivoEntrada, setRegistrarEfectivoEntrada] = useState(true);
+  const [registrarTransferenciaEntrada, setRegistrarTransferenciaEntrada] = useState(true);
   const [realizandoEntrada, setRealizandoEntrada] = useState(false);
   const [entradaError, setEntradaError] = useState<string | null>(null);
 
@@ -538,27 +544,62 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
     }
   };
 
-  // --- Realizar Entrada ---
+  // --- Realizar Entrada (independiente por método) ---
   const handleOpenRealizarEntrada = () => {
     if (!ventaDetalle) return;
-    if (ventaDetalle.metricas.totalEfectivo <= 0 && ventaDetalle.metricas.totalTransferencia <= 0) {
-      alert('No hay importes cobrados en efectivo o transferencia para ingresar a Tesorería.');
+    const efPendiente = ventaDetalle.metricas.totalEfectivo > 0 && !ventaDetalle.entradaEfectivoOperacionId;
+    const trPendiente = ventaDetalle.metricas.totalTransferencia > 0 && !ventaDetalle.entradaTransferenciaOperacionId;
+
+    if (!efPendiente && !trPendiente) {
+      alert('No hay importes cobrados en efectivo o transferencia pendientes de ingresar a Tesorería.');
       return;
     }
+
     const efCajas = cajas.filter((c) => c.activa && c.tipo !== 'TRANSFERENCIAS');
-    if (efCajas.length > 0 && !cajaEfectivoDestinoId) {
+    if (efCajas.length > 0 && !efCajas.some((c) => c.id === cajaEfectivoDestinoId)) {
       setCajaEfectivoDestinoId(efCajas[0].id);
     }
+    const trCajas = cajas.filter((c) => c.activa && c.tipo === 'TRANSFERENCIAS');
+    if (trCajas.length > 0 && !trCajas.some((c) => c.id === cajaTransferenciaDestinoId)) {
+      setCajaTransferenciaDestinoId(trCajas[0].id);
+    }
+
+    setRegistrarEfectivoEntrada(efPendiente);
+    setRegistrarTransferenciaEntrada(trPendiente);
     setEntradaError(null);
     setShowEntradaModal(true);
   };
 
   const handleConfirmarEntrada = async () => {
-    if (!selectedVentaId) return;
+    if (!selectedVentaId || !ventaDetalle) return;
+
+    const efPendiente = ventaDetalle.metricas.totalEfectivo > 0 && !ventaDetalle.entradaEfectivoOperacionId;
+    const trPendiente = ventaDetalle.metricas.totalTransferencia > 0 && !ventaDetalle.entradaTransferenciaOperacionId;
+    const enviarEf = efPendiente && registrarEfectivoEntrada;
+    const enviarTr = trPendiente && registrarTransferenciaEntrada;
+
+    if (!enviarEf && !enviarTr) {
+      setEntradaError('Selecciona al menos un método de pago pendiente para ingresar a Tesorería.');
+      return;
+    }
+    if (enviarEf && !cajaEfectivoDestinoId) {
+      setEntradaError('Selecciona una caja de efectivo válida.');
+      return;
+    }
+    if (enviarTr && !cajaTransferenciaDestinoId) {
+      setEntradaError('Selecciona una caja de transferencias válida.');
+      return;
+    }
+
     setRealizandoEntrada(true);
     setEntradaError(null);
     try {
-      const res = await api.realizarEntradaVenta(selectedVentaId, cajaEfectivoDestinoId);
+      const res = await api.realizarEntradaVenta(selectedVentaId, {
+        cajaEfectivoId: enviarEf ? cajaEfectivoDestinoId : null,
+        cajaTransferenciaId: enviarTr ? cajaTransferenciaDestinoId : null,
+        registrarEfectivo: enviarEf,
+        registrarTransferencia: enviarTr,
+      });
       alert(res.mensaje);
       setShowEntradaModal(false);
       loadVentaDetalle(selectedVentaId);
@@ -800,11 +841,25 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
             <div className="bg-emerald-50/70 p-3.5 rounded-xl border border-emerald-200 shadow-2xs">
               <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block">Efectivo</span>
               <span className="text-lg font-black text-emerald-800">${ventaDetalle.metricas.totalEfectivo.toFixed(2)}</span>
+              {ventaDetalle.metricas.totalEfectivo > 0 && (
+                <span className={`block text-[10px] font-bold mt-0.5 ${ventaDetalle.entradaEfectivoOperacionId ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  {ventaDetalle.entradaEfectivoOperacionId
+                    ? `✓ Ingresado (Op #${ventaDetalle.entradaEfectivoOperacionId})`
+                    : '⏳ Pendiente de entrada'}
+                </span>
+              )}
             </div>
 
             <div className="bg-blue-50/70 p-3.5 rounded-xl border border-blue-200 shadow-2xs">
               <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider block">Transferencias</span>
               <span className="text-lg font-black text-blue-800">${ventaDetalle.metricas.totalTransferencia.toFixed(2)}</span>
+              {ventaDetalle.metricas.totalTransferencia > 0 && (
+                <span className={`block text-[10px] font-bold mt-0.5 ${ventaDetalle.entradaTransferenciaOperacionId ? 'text-blue-800' : 'text-amber-700'}`}>
+                  {ventaDetalle.entradaTransferenciaOperacionId
+                    ? `✓ Ingresado (Op #${ventaDetalle.entradaTransferenciaOperacionId})`
+                    : '⏳ Pendiente de entrada'}
+                </span>
+              )}
             </div>
           </div>
 
@@ -939,7 +994,7 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
                   value={filtroEstado}
                   onChange={(e) => setFiltroEstado(e.target.value)}
                   aria-label="Filtrar pedidos por estatus"
-                  className="w-auto shrink-0 max-w-full px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs bg-slate-50 border border-slate-300 rounded-lg font-bold text-slate-700 focus:outline-none"
+                  className="w-auto shrink-0 max-w-[136px] sm:max-w-none px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs bg-slate-50 border border-slate-300 rounded-lg font-bold text-slate-700 focus:outline-none truncate"
                 >
                   <option value="TODOS">Todos los estados</option>
                   <option value="PENDIENTE">Solo Pendientes</option>
@@ -1546,13 +1601,27 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
             )}
 
             <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2 mb-4 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-600">Efectivo a ingresar:</span>
-                <span className="font-bold text-emerald-700">${ventaDetalle.metricas.totalEfectivo.toFixed(2)}</span>
+              <div className="flex justify-between items-center gap-2">
+                <span className="text-slate-600">Efectivo cobrado:</span>
+                <div className="text-right">
+                  <span className="font-bold text-emerald-700">${ventaDetalle.metricas.totalEfectivo.toFixed(2)}</span>
+                  {ventaDetalle.entradaEfectivoOperacionId && (
+                    <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                      ✓ Ingresado (Op #{ventaDetalle.entradaEfectivoOperacionId})
+                    </span>
+                  )}
+                </div>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-600">Transferencias a ingresar:</span>
-                <span className="font-bold text-blue-700">${ventaDetalle.metricas.totalTransferencia.toFixed(2)}</span>
+              <div className="flex justify-between items-center gap-2">
+                <span className="text-slate-600">Transferencias cobradas:</span>
+                <div className="text-right">
+                  <span className="font-bold text-blue-700">${ventaDetalle.metricas.totalTransferencia.toFixed(2)}</span>
+                  {ventaDetalle.entradaTransferenciaOperacionId && (
+                    <span className="ml-1.5 px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-bold">
+                      ✓ Ingresado (Op #{ventaDetalle.entradaTransferenciaOperacionId})
+                    </span>
+                  )}
+                </div>
               </div>
               {ventaDetalle.metricas.totalPendientePago > 0 && (
                 <div className="flex justify-between text-slate-400 italic">
@@ -1563,36 +1632,104 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
             </div>
 
             <div className="space-y-4">
-              {ventaDetalle.metricas.totalEfectivo > 0 && (
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
-                    Caja de Destino para el Efectivo:
+              {ventaDetalle.metricas.totalEfectivo > 0 && !ventaDetalle.entradaEfectivoOperacionId && (
+                <div className={`p-3 rounded-xl border space-y-2.5 ${registrarEfectivoEntrada ? 'bg-emerald-50/40 border-emerald-300' : 'bg-slate-50 border-slate-200 opacity-75'}`}>
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={registrarEfectivoEntrada}
+                        onChange={(e) => setRegistrarEfectivoEntrada(e.target.checked)}
+                        className="rounded text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span>Registrar entrada de Efectivo</span>
+                    </span>
+                    <span className="text-xs font-black text-emerald-700">
+                      ${ventaDetalle.metricas.totalEfectivo.toFixed(2)}
+                    </span>
                   </label>
-                  <select
-                    value={cajaEfectivoDestinoId}
-                    onChange={(e) => setCajaEfectivoDestinoId(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  >
-                    {cajas
-                      .filter((c) => c.activa && c.tipo !== 'TRANSFERENCIAS')
-                      .map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.nombre} (Saldo: ${c.saldoActual.toFixed(2)})
-                        </option>
-                      ))}
-                  </select>
+
+                  {registrarEfectivoEntrada && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                        Caja de Destino para Efectivo:
+                      </label>
+                      <select
+                        value={cajaEfectivoDestinoId}
+                        onChange={(e) => setCajaEfectivoDestinoId(Number(e.target.value))}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      >
+                        {cajas
+                          .filter((c) => c.activa && c.tipo !== 'TRANSFERENCIAS')
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.nombre} (Saldo: ${c.saldoActual.toFixed(2)})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
               )}
 
-              {ventaDetalle.metricas.totalTransferencia > 0 && (
-                <p className="text-[11px] text-blue-800 bg-blue-50 p-2.5 rounded-lg border border-blue-200">
-                  ℹ️ Los pagos por transferencia (${ventaDetalle.metricas.totalTransferencia.toFixed(2)}) se ingresarán automáticamente a la cuenta de <strong>Transferencias / Banco</strong>.
-                </p>
+              {ventaDetalle.metricas.totalTransferencia > 0 && !ventaDetalle.entradaTransferenciaOperacionId && (
+                <div className={`p-3 rounded-xl border space-y-2.5 ${registrarTransferenciaEntrada ? 'bg-blue-50/40 border-blue-300' : 'bg-slate-50 border-slate-200 opacity-75'}`}>
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={registrarTransferenciaEntrada}
+                        onChange={(e) => setRegistrarTransferenciaEntrada(e.target.checked)}
+                        className="rounded text-blue-600 focus:ring-blue-500"
+                      />
+                      <span>Registrar entrada de Transferencia</span>
+                    </span>
+                    <span className="text-xs font-black text-blue-700">
+                      ${ventaDetalle.metricas.totalTransferencia.toFixed(2)}
+                    </span>
+                  </label>
+
+                  {registrarTransferenciaEntrada && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                        Caja Bancaria / Transferencias Destino:
+                      </label>
+                      <select
+                        value={cajaTransferenciaDestinoId}
+                        onChange={(e) => setCajaTransferenciaDestinoId(Number(e.target.value))}
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        {cajas
+                          .filter((c) => c.activa && c.tipo === 'TRANSFERENCIAS')
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.nombre} (Saldo: ${c.saldoActual.toFixed(2)})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
               )}
 
-              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800">
-                ⚠️ <strong>Aviso importante:</strong> Al realizar la entrada, los ingresos se registrarán en Tesorería y la venta pasará a estado <strong>Cerrada</strong> de forma definitiva.
-              </div>
+              {(() => {
+                const efPend = ventaDetalle.metricas.totalEfectivo > 0 && !ventaDetalle.entradaEfectivoOperacionId;
+                const trPend = ventaDetalle.metricas.totalTransferencia > 0 && !ventaDetalle.entradaTransferenciaOperacionId;
+                const seCerrara = (!efPend || registrarEfectivoEntrada) && (!trPend || registrarTransferenciaEntrada);
+                return (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800">
+                    {seCerrara ? (
+                      <>
+                        ⚠️ <strong>Aviso:</strong> Al ingresar todos los métodos pendientes, la venta pasará a estado <strong>Cerrada</strong>.
+                      </>
+                    ) : (
+                      <>
+                        ℹ️ <strong>Entrada independiente:</strong> Solo se ingresará el método seleccionado. El otro método quedará pendiente para registrarlo después.
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="flex justify-end space-x-2 pt-2 border-t border-slate-100">
                 <button
@@ -1604,9 +1741,9 @@ export const VentasView: React.FC<VentasViewProps> = ({ cajas, onEntradaRealizad
                 </button>
                 <button
                   type="button"
-                  disabled={realizandoEntrada}
+                  disabled={realizandoEntrada || (!registrarEfectivoEntrada && !registrarTransferenciaEntrada)}
                   onClick={handleConfirmarEntrada}
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition"
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold shadow-xs transition"
                 >
                   {realizandoEntrada ? 'Procesando...' : 'Confirmar e Ingresar'}
                 </button>

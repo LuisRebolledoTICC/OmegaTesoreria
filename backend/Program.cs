@@ -34,6 +34,12 @@ if (args.Contains("--test-presupuestos"))
     Environment.Exit(code);
 }
 
+if (args.Contains("--test-reportes"))
+{
+    var code = await OmegaTesoreria.Api.Tests.ReportesPeriodoTests.RunAllTestsAsync();
+    Environment.Exit(code);
+}
+
 // Soporte para despliegue en web pública (Render, Railway, Fly.io, etc.)
 var port = Environment.GetEnvironmentVariable("PORT");
 if (!string.IsNullOrEmpty(port))
@@ -125,6 +131,7 @@ builder.Services.AddScoped<ITesoreriaService, TesoreriaService>();
 builder.Services.AddScoped<IVentasService, VentasService>();
 builder.Services.AddScoped<IPresupuestosService, PresupuestosService>();
 builder.Services.AddScoped<IDeudasEventosService, DeudasEventosService>();
+builder.Services.AddScoped<IReportesPeriodoService, ReportesPeriodoService>();
 
 // 3. JWT Authentication
 var jwtKey = builder.Configuration["Jwt:Key"]

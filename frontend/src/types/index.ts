@@ -562,3 +562,150 @@ export interface EventoOmega {
   fechaCancelacion?: string | null;
   motivoCancelacion?: string | null;
 }
+
+// ─── Reporte General por Periodo (.docx / .pptx) ─────────────────────────────
+
+export interface ReporteGeneralPeriodo {
+  fechaInicio: string;
+  fechaFin: string;
+  fechaGeneracion: string;
+  generadoPor: string;
+  resumenGeneral: {
+    actividadesRealizadas: number;
+    eventosRealizados: number;
+    ingresosPeriodo: number;
+    egresosPeriodo: number;
+    balancePeriodo: number;
+    totalVentas: number;
+    totalVendidoVentas: number;
+    totalRecibidoVentas: number;
+    saldoPendienteVentas: number;
+    saldoActualCombinadoCajas: number;
+    presupuestosAsignadosPeriodo: number;
+    gastosAreasPeriodo: number;
+    deudasAsignadasPeriodo: number;
+    deudasPagadasPeriodo: number;
+    deudasPendientesPeriodo: number;
+  };
+  actividadesYEventos: {
+    tieneDatos: boolean;
+    eventos: {
+      id: number;
+      nombre: string;
+      fechaHora: string;
+      ubicacion?: string | null;
+      descripcion?: string | null;
+      estado: string;
+    }[];
+    actividades: {
+      id: number;
+      nombre: string;
+      fechaActividad: string;
+      descripcion?: string | null;
+      importePorIntegrante: number;
+      participantesActivos: number;
+      totalAsignado: number;
+      totalRecaudado: number;
+    }[];
+  };
+  informacionFinanciera: {
+    tieneDatos: boolean;
+    ingresosPeriodo: number;
+    egresosPeriodo: number;
+    diferenciaIngresosEgresos: number;
+    transferenciasInternasPeriodo: number;
+    distribucionIngresos: { concepto: string; cantidadMovimientos: number; importeTotal: number }[];
+    distribucionEgresos: { concepto: string; cantidadMovimientos: number; importeTotal: number }[];
+    cajas: {
+      id: number;
+      nombre: string;
+      tipo: string;
+      activa: boolean;
+      saldoInicialPeriodo: number;
+      ingresosPeriodo: number;
+      egresosPeriodo: number;
+      transferenciasRecibidasPeriodo: number;
+      transferenciasEnviadasPeriodo: number;
+      saldoFinalPeriodo: number;
+      saldoActual: number;
+    }[];
+    totalesCajas: {
+      totalIngresosCajas: number;
+      totalEgresosCajas: number;
+      totalTransferenciasInternas: number;
+      saldoInicialCombinado: number;
+      saldoFinalCombinado: number;
+      saldoActualCombinado: number;
+    };
+  };
+  ventas: {
+    tieneDatos: boolean;
+    totalVentas: number;
+    ventasPagadasCompletas: number;
+    ventasConSaldoPendiente: number;
+    importeTotalVendido: number;
+    totalRecibidoEfectivo: number;
+    totalRecibidoTransferencia: number;
+    totalRecibidoReal: number;
+    totalEfectivoIngresadoCajas: number;
+    totalTransferenciaIngresadaCajas: number;
+    totalIngresadoCajas: number;
+    saldoPendienteCobro: number;
+    detalleVentas: {
+      id: number;
+      nombre: string;
+      fechaVenta: string;
+      estado: string;
+      totalVendido: number;
+      efectivoCobrado: number;
+      transferenciaCobrada: number;
+      importeRecibido: number;
+      saldoPendiente: number;
+    }[];
+    productosMasVendidos: {
+      productoNombre: string;
+      cantidadVendida: number;
+      importeTotalGenerado: number;
+    }[];
+  };
+  presupuestosYAreas: {
+    tieneDatos: boolean;
+    totalAsignadoPeriodo: number;
+    totalGastadoPeriodo: number;
+    totalDevueltoPeriodo: number;
+    saldoDisponibleCombinado: number;
+    areas: {
+      areaId: number;
+      areaNombre: string;
+      presupuestoAsignadoPeriodo: number;
+      gastosPeriodo: number;
+      devolucionesPeriodo: number;
+      ajustesPeriodo: number;
+      saldoDisponibleActual: number;
+      cantidadMovimientosPeriodo: number;
+    }[];
+  };
+  deudas: {
+    tieneDatos: boolean;
+    importeAsignadoPeriodo: number;
+    importePagadoPeriodo: number;
+    importeAjustadoPeriodo: number;
+    importePendientePeriodo: number;
+    deudasLiquidadas: number;
+    deudasPendientes: number;
+    actividadesConPendientes: number;
+    detallePorActividad: {
+      actividadId: number;
+      nombreActividad: string;
+      fechaActividad: string;
+      importeAsignado: number;
+      totalPagado: number;
+      totalAjustado: number;
+      saldoPendiente: number;
+      estadoGeneral: string;
+      integrantesPagados: number;
+      integrantesPendientes: number;
+    }[];
+  };
+  conclusiones: string[];
+}

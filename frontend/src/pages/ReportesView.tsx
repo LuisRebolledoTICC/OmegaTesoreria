@@ -4,10 +4,16 @@ import {
   Download,
   Wallet,
   Printer,
-  AlertCircle
+  AlertCircle,
+  FileText,
+  Presentation,
+  Calendar,
+  CheckCircle2,
+  Eye
 } from 'lucide-react';
-import { Caja, DashboardSummary } from '../types';
+import { Caja, DashboardSummary, ReporteGeneralPeriodo } from '../types';
 import { api } from '../services/api';
+import { generateOmegaPptxReport, generateOmegaWordReport } from '../utils/reportGenerators';
 
 interface ReportesViewProps {
   summary: DashboardSummary | null;
@@ -17,6 +23,17 @@ interface ReportesViewProps {
 export const ReportesView: React.FC<ReportesViewProps> = ({ summary, cajas }) => {
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Estado para Reporte General por Periodo (.docx / .pptx)
+  const [fechaInicio, setFechaInicio] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-01-01`;
+  });
+  const [fechaFin, setFechaFin] = useState(() => new Date().toISOString().slice(0, 10));
+  const [generatingFormat, setGeneratingFormat] = useState<'preview' | 'docx' | 'pptx' | null>(null);
+  const [periodoError, setPeriodoError] = useState<string | null>(null);
+  const [periodoSuccess, setPeriodoSuccess] = useState<string | null>(null);
+  const [previewData, setPreviewData] = useState<ReporteGeneralPeriodo | null>(null);
 
   const formatMoney = (val: number) =>
     new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(val);
@@ -35,6 +52,38 @@ export const ReportesView: React.FC<ReportesViewProps> = ({ summary, cajas }) =>
 
   const handlePrint = () => {
     window.print();
+  };
+
+  const handleGenerarReportePeriodo = async (mode: 'preview' | 'docx' | 'pptx') => {
+    setPeriodoError(null);
+    setPeriodoSuccess(null);
+
+    if (!fechaInicio || !fechaFin) {
+      setPeriodoError('Debes seleccionar la fecha inicial y la fecha final del periodo.');
+      return;
+    }
+    if (fechaInicio > fechaFin) {
+      setPeriodoError('La fecha inicial no puede ser posterior a la fecha final.');
+      return;
+    }
+
+    setGeneratingFormat(mode);
+    try {
+      const data = await api.getReporteGeneralPeriodo(fechaInicio, fechaFin);
+      setPreviewData(data);
+
+      if (mode === 'docx') {
+        await generateOmegaWordReport(data);
+        setPeriodoSuccess('Documento de Word (.docx) generado y descargado correctamente.');
+      } else if (mode === 'pptx') {
+        await generateOmegaPptxReport(data);
+        setPeriodoSuccess('Presentación de PowerPoint (.pptx) generada y descargada correctamente.');
+      }
+    } catch (err: any) {
+      setPeriodoError(err.message || 'Ocurrió un error al generar el reporte del periodo.');
+    } finally {
+      setGeneratingFormat(null);
+    }
   };
 
   return (
@@ -78,6 +127,131 @@ export const ReportesView: React.FC<ReportesViewProps> = ({ summary, cajas }) =>
           <span>{error}</span>
         </div>
       )}
+
+      {/* Nuevo Reporte General del Grupo Apostólico Omega por Periodo (.docx / .pptx) */}
+      <div className="print:hidden bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div>
+            <h3 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+              <Calendar className="w-5 h-5 text-amber-600 shrink-0" />
+              <span>Informe General del Grupo por Periodo</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Genera un informe institucional editable en <strong>Word (.docx)</strong> o una presentación ejecutiva en <strong>PowerPoint (.pptx)</strong> con datos reales de Omega.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+              Fecha inicial *
+            </label>
+            <input
+              type="date"
+              value={fechaInicio}
+              onChange={(e) => setFechaInicio(e.target.value)}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-medium text-slate-800 focus:ring-2 focus:ring-amber-500 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+              Fecha final *
+            </label>
+            <input
+              type="date"
+              value={fechaFin}
+              onChange={(e) => setFechaFin(e.target.value)}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm font-medium text-slate-800 focus:ring-2 focus:ring-amber-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="sm:col-span-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={generatingFormat !== null}
+              onClick={() => handleGenerarReportePeriodo('preview')}
+              className="flex-1 min-w-[120px] min-h-[42px] px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-lg text-xs flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 touch-manipulation"
+            >
+              <Eye className="w-4 h-4 text-slate-600" />
+              <span>{generatingFormat === 'preview' ? 'Consultando...' : 'Consultar Datos'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={generatingFormat !== null}
+              onClick={() => handleGenerarReportePeriodo('docx')}
+              className="flex-1 min-w-[140px] min-h-[42px] px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white font-bold rounded-lg text-xs flex items-center justify-center gap-1.5 transition shadow-xs cursor-pointer disabled:opacity-50 touch-manipulation"
+            >
+              <FileText className="w-4 h-4" />
+              <span>{generatingFormat === 'docx' ? 'Generando Word...' : 'Descargar Word (.docx)'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={generatingFormat !== null}
+              onClick={() => handleGenerarReportePeriodo('pptx')}
+              className="flex-1 min-w-[150px] min-h-[42px] px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold rounded-lg text-xs flex items-center justify-center gap-1.5 transition shadow-xs cursor-pointer disabled:opacity-50 touch-manipulation"
+            >
+              <Presentation className="w-4 h-4" />
+              <span>{generatingFormat === 'pptx' ? 'Generando PPTX...' : 'Descargar PowerPoint (.pptx)'}</span>
+            </button>
+          </div>
+        </div>
+
+        {periodoError && (
+          <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{periodoError}</span>
+          </div>
+        )}
+
+        {periodoSuccess && (
+          <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            <span>{periodoSuccess}</span>
+          </div>
+        )}
+
+        {previewData && (
+          <div className="pt-3 border-t border-slate-100 space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                <span className="text-[10px] font-bold uppercase text-emerald-700 block">Ingresos del Periodo</span>
+                <span className="text-base font-black text-emerald-900">{formatMoney(previewData.resumenGeneral.ingresosPeriodo)}</span>
+              </div>
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200">
+                <span className="text-[10px] font-bold uppercase text-rose-700 block">Egresos del Periodo</span>
+                <span className="text-base font-black text-rose-900">{formatMoney(previewData.resumenGeneral.egresosPeriodo)}</span>
+              </div>
+              <div className="p-3 rounded-xl bg-blue-50 border border-blue-200">
+                <span className="text-[10px] font-bold uppercase text-blue-700 block">Ventas Recibidas / Total</span>
+                <span className="text-sm font-black text-blue-900">
+                  {formatMoney(previewData.resumenGeneral.totalRecibidoVentas)} / {formatMoney(previewData.resumenGeneral.totalVendidoVentas)}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-purple-50 border border-purple-200">
+                <span className="text-[10px] font-bold uppercase text-purple-700 block">Deudas Pendientes</span>
+                <span className="text-base font-black text-purple-900">{formatMoney(previewData.resumenGeneral.deudasPendientesPeriodo)}</span>
+              </div>
+            </div>
+
+            {previewData.conclusiones.length > 0 && (
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 block">
+                  Resumen de Conclusiones del Periodo
+                </span>
+                <ul className="list-disc pl-5 space-y-1 text-xs text-slate-700">
+                  {previewData.conclusiones.map((c, idx) => (
+                    <li key={idx}>{c}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Reporte Consolidado Impreso / Visible */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-6 shadow-xs space-y-6 print:border-none print:shadow-none print:p-0">

@@ -33,7 +33,8 @@ import {
   DeudasResumenGlobal,
   HistorialPagoDeuda,
   AjusteDeuda,
-  EventoOmega
+  EventoOmega,
+  ReporteGeneralPeriodo
 } from '../types';
 
 // Detect host for optional VITE_API_URL, Vite Dev (LAN/Localhost) and Embedded Production mode (Render)
@@ -1129,5 +1130,13 @@ export const api = {
       headers: getHeaders(),
     });
     await handleResponse(res);
+  },
+
+  async getReporteGeneralPeriodo(fechaInicio: string, fechaFin: string): Promise<ReporteGeneralPeriodo> {
+    const query = new URLSearchParams({ fechaInicio, fechaFin });
+    const res = await apiFetch(`${API_BASE_URL}/reportes/general-periodo?${query.toString()}`, {
+      headers: getHeaders(),
+    });
+    return handleResponse<ReporteGeneralPeriodo>(res);
   }
 };

@@ -102,11 +102,19 @@ public class ReportesController : ControllerBase
 {
     private readonly AppDbContext _context;
     private readonly ITesoreriaService _tesoreria;
+    private readonly IReportesPeriodoService _reportesPeriodo;
+    private readonly IAuthService _authService;
 
-    public ReportesController(AppDbContext context, ITesoreriaService tesoreria)
+    public ReportesController(
+        AppDbContext context,
+        ITesoreriaService tesoreria,
+        IReportesPeriodoService reportesPeriodo,
+        IAuthService authService)
     {
         _context = context;
         _tesoreria = tesoreria;
+        _reportesPeriodo = reportesPeriodo;
+        _authService = authService;
     }
 
     [HttpGet("excel/general")]
@@ -200,5 +208,28 @@ public class ReportesController : ControllerBase
         var content = stream.ToArray();
 
         return File(content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"Omega_Tesoreria_General_{DateTime.Now:yyyyMMdd}.xlsx");
+    }
+
+    [HttpGet("general-periodo")]
+    public async Task<IActionResult> GetReporteGeneralPeriodo(
+        [FromQuery] DateTime fechaInicio,
+        [FromQuery] DateTime fechaFin)
+    {
+        var userId = int.Parse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "0");
+        var userName = User.Identity?.Name ?? "";
+        bool isAdmin = User.IsInRole("Administrador");
+
+        if (!isAdmin && !await _authService.HasPermissionAsync(userName, "reportes"))
+            return Forbid();
+
+        try
+        {
+            var data = await _reportesPeriodo.GenerarDatosPeriodoAsync(fechaInicio, fechaFin, userId, userName, isAdmin);
+            return Ok(data);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 }

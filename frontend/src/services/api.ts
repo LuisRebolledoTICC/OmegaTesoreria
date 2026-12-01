@@ -26,7 +26,8 @@ import {
   PresupuestoAreaResumen,
   PresupuestoAreaDetalle,
   MovimientoPresupuesto,
-  PresupuestoEvidenciaInput,
+  PresupuestoEvidencia,
+  EvidenciaMigracionEstado,
   ActividadDeuda,
   AsignacionDeuda,
   UsuarioDeudaDetalle,
@@ -871,7 +872,6 @@ export const api = {
     importe: number;
     fecha: string;
     descripcion?: string;
-    evidencias?: PresupuestoEvidenciaInput[];
   }): Promise<MovimientoPresupuesto> {
     const res = await apiFetch(`${API_BASE_URL}/presupuestos/egresos`, {
       method: 'POST',
@@ -889,7 +889,6 @@ export const api = {
       fecha: string;
       descripcion?: string;
       conservarEvidenciaIds?: number[];
-      nuevasEvidencias?: PresupuestoEvidenciaInput[];
     }
   ): Promise<MovimientoPresupuesto> {
     const res = await apiFetch(`${API_BASE_URL}/presupuestos/egresos/${id}`, {
@@ -898,6 +897,50 @@ export const api = {
       body: JSON.stringify(data),
     });
     return handleResponse<MovimientoPresupuesto>(res);
+  },
+
+  async subirEvidenciasPresupuesto(movimientoId: number, archivos: File[]): Promise<PresupuestoEvidencia[]> {
+    const formData = new FormData();
+    for (const file of archivos) {
+      formData.append('archivos', file, file.name);
+    }
+    const res = await apiFetch(`${API_BASE_URL}/presupuestos/egresos/${movimientoId}/evidencias`, {
+      method: 'POST',
+      headers: getHeaders(false),
+      body: formData,
+    });
+    return handleResponse<PresupuestoEvidencia[]>(res);
+  },
+
+  async obtenerEvidenciaUrl(evidenciaId: number): Promise<string> {
+    const res = await apiFetch(`${API_BASE_URL}/presupuestos/evidencias/${evidenciaId}`, {
+      headers: getHeaders(false),
+    });
+    if (!res.ok) {
+      let msg = 'No se pudo cargar la fotografía de evidencia.';
+      try {
+        const body = await res.json();
+        if (body?.message) msg = body.message;
+      } catch { /* ignore */ }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
+
+  async eliminarEvidenciaPresupuesto(movimientoId: number, evidenciaId: number): Promise<void> {
+    const res = await apiFetch(`${API_BASE_URL}/presupuestos/egresos/${movimientoId}/evidencias/${evidenciaId}`, {
+      method: 'DELETE',
+      headers: getHeaders(),
+    });
+    await handleResponse(res);
+  },
+
+  async getEstadoMigracionR2(): Promise<EvidenciaMigracionEstado> {
+    const res = await apiFetch(`${API_BASE_URL}/presupuestos/evidencias/estado-migracion-r2`, {
+      headers: getHeaders(),
+    });
+    return handleResponse<EvidenciaMigracionEstado>(res);
   },
 
   async cancelarEgresoPresupuesto(id: number, motivo?: string): Promise<MovimientoPresupuesto> {

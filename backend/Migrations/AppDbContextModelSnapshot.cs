@@ -1064,12 +1064,15 @@ namespace backend.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("Almacenamiento")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("ContentType")
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<string>("DatosBase64")
-                        .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<DateTime>("FechaSubida")
@@ -1082,11 +1085,56 @@ namespace backend.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("ObjectKey")
+                        .HasColumnType("text");
+
+                    b.Property<long?>("TamanoBytes")
+                        .HasColumnType("bigint");
+
                     b.HasKey("Id");
 
                     b.HasIndex("MovimientoPresupuestoId");
 
+                    b.HasIndex("ObjectKey");
+
                     b.ToTable("PresupuestoEvidencias");
+                });
+
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.PresupuestoEvidenciaEliminacionPendiente", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("EvidenciaIdOriginal")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("FechaRegistro")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("FechaUltimoIntento")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Intentos")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MovimientoPresupuestoId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ObjectKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("UltimoError")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ObjectKey");
+
+                    b.ToTable("PresupuestoEvidenciasPendientesR2");
                 });
 
             modelBuilder.Entity("OmegaTesoreria.Api.Models.PresupuestoMovimientoHistorial", b =>

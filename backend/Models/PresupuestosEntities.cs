@@ -72,10 +72,25 @@ public class PresupuestoEvidencia
     public int MovimientoPresupuestoId { get; set; }
     public string NombreArchivo { get; set; } = string.Empty;
     public string ContentType { get; set; } = "image/jpeg";
-    public string DatosBase64 { get; set; } = string.Empty;
+    public string? DatosBase64 { get; set; }
+    public string? ObjectKey { get; set; }
+    public long? TamanoBytes { get; set; }
+    public string Almacenamiento { get; set; } = "BASE64"; // BASE64 (legado) o R2
     public DateTime FechaSubida { get; set; } = DateTime.UtcNow;
 
     public MovimientoPresupuesto? MovimientoPresupuesto { get; set; }
+}
+
+public class PresupuestoEvidenciaEliminacionPendiente
+{
+    public int Id { get; set; }
+    public int EvidenciaIdOriginal { get; set; }
+    public int MovimientoPresupuestoId { get; set; }
+    public string ObjectKey { get; set; } = string.Empty;
+    public string? UltimoError { get; set; }
+    public int Intentos { get; set; } = 1;
+    public DateTime FechaRegistro { get; set; } = DateTime.UtcNow;
+    public DateTime FechaUltimoIntento { get; set; } = DateTime.UtcNow;
 }
 
 public class PresupuestoMovimientoHistorial

@@ -6,6 +6,24 @@ using OmegaTesoreria.Api.Models;
 
 namespace OmegaTesoreria.Api.Services;
 
+public sealed class EvidenciaContenidoResult : IDisposable
+{
+    private readonly IDisposable? _owner;
+    public Stream Stream { get; }
+    public string ContentType { get; }
+    public string NombreArchivo { get; }
+
+    public EvidenciaContenidoResult(Stream stream, string contentType, string nombreArchivo, IDisposable? owner = null)
+    {
+        Stream = stream;
+        ContentType = contentType;
+        NombreArchivo = nombreArchivo;
+        _owner = owner;
+    }
+
+    public void Dispose() => _owner?.Dispose();
+}
+
 public interface IPresupuestosService
 {
     Task<List<PresupuestoAreaResumenDto>> GetResumenAreasAsync(int userId, string userName, bool isAdmin);
@@ -16,17 +34,37 @@ public interface IPresupuestosService
     Task<MovimientoPresupuestoDto> CancelarEgresoAsync(int movimientoId, CancelarEgresoPresupuestoRequest request, int userId, string userName, bool isAdmin);
     Task<MovimientoPresupuestoDto> DevolverPresupuestoAsync(DevolverPresupuestoRequest request, int userId, string userName);
     Task<MovimientoPresupuestoDto> RegistrarAjusteAsync(AjustePresupuestoRequest request, int userId, string userName);
+
+    // Evidencias en Cloudflare R2
+    Task<PresupuestoEvidenciaDto> SubirEvidenciaAsync(int movimientoId, Stream archivoStream, string nombreArchivo, string contentType, long tamanoBytes, int userId, string userName, bool isAdmin);
+    Task<EvidenciaContenidoResult> ObtenerEvidenciaContenidoAsync(int evidenciaId, int userId, string userName, bool isAdmin);
+    Task EliminarEvidenciaAsync(int movimientoId, int evidenciaId, int userId, string userName, bool isAdmin);
+    Task<EvidenciaMigracionEstadoDto> GetEstadoMigracionR2Async();
+    Task<EvidenciaMigracionReporteDto> MigrarEvidenciasAR2Async(int batchSize = 25);
+    Task<int> ReintentarEliminacionesPendientesR2Async();
 }
 
 public class PresupuestosService : IPresupuestosService
 {
     private readonly AppDbContext _context;
     private readonly IAuthService _authService;
+    private readonly IR2StorageService? _r2Storage;
 
-    public PresupuestosService(AppDbContext context, IAuthService authService)
+    private const long MaxEvidenciaBytes = 5 * 1024 * 1024; // 5 MB
+    private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"
+    };
+    private static readonly HashSet<string> AllowedContentTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif"
+    };
+
+    public PresupuestosService(AppDbContext context, IAuthService authService, IR2StorageService? r2Storage = null)
     {
         _context = context;
         _authService = authService;
+        _r2Storage = r2Storage;
     }
 
     private async Task<bool> CanViewAllAreasAsync(string userName, bool isAdmin)
@@ -90,7 +128,7 @@ public class PresupuestosService : IPresupuestosService
             m.MotivoCancelacion,
             m.Evidencias
                 .OrderBy(e => e.Id)
-                .Select(e => new PresupuestoEvidenciaDto(e.Id, e.NombreArchivo, e.ContentType, e.DatosBase64, e.FechaSubida))
+                .Select(e => new PresupuestoEvidenciaDto(e.Id, e.NombreArchivo, e.ContentType, e.TamanoBytes, e.Almacenamiento, e.FechaSubida))
                 .ToList(),
             m.HistorialModificaciones
                 .OrderByDescending(h => h.FechaCambio)
@@ -354,19 +392,7 @@ public class PresupuestosService : IPresupuestosService
 
             if (request.Evidencias != null && request.Evidencias.Count > 0)
             {
-                foreach (var ev in request.Evidencias)
-                {
-                    if (string.IsNullOrWhiteSpace(ev.DatosBase64)) continue;
-                    if (ev.DatosBase64.Length > 7_500_000)
-                        throw new InvalidOperationException($"La imagen '{ev.NombreArchivo}' excede el tamaño máximo permitido.");
-                    mov.Evidencias.Add(new PresupuestoEvidencia
-                    {
-                        NombreArchivo = string.IsNullOrWhiteSpace(ev.NombreArchivo) ? "evidencia.jpg" : ev.NombreArchivo.Trim(),
-                        ContentType = string.IsNullOrWhiteSpace(ev.ContentType) ? "image/jpeg" : ev.ContentType.Trim(),
-                        DatosBase64 = ev.DatosBase64,
-                        FechaSubida = DateTime.UtcNow
-                    });
-                }
+                throw new InvalidOperationException("El almacenamiento de imágenes en Base64 fue deshabilitado. Sube las fotografías mediante el endpoint de evidencias en R2.");
             }
 
             _context.MovimientosPresupuesto.Add(mov);
@@ -454,33 +480,29 @@ public class PresupuestosService : IPresupuestosService
             mov.FechaUltimaEdicion = DateTime.UtcNow;
 
             // Actualizar evidencias si se especificaron
+            var r2KeysToDelete = new List<(int EvidenciaId, int MovId, string ObjectKey)>();
             if (request.ConservarEvidenciaIds != null)
             {
                 var toRemove = mov.Evidencias.Where(e => !request.ConservarEvidenciaIds.Contains(e.Id)).ToList();
                 foreach (var rem in toRemove)
                 {
+                    if (!string.IsNullOrWhiteSpace(rem.ObjectKey))
+                        r2KeysToDelete.Add((rem.Id, mov.Id, rem.ObjectKey));
                     _context.PresupuestoEvidencias.Remove(rem);
                 }
             }
 
-            if (request.NuevasEvidencias != null)
+            if (request.NuevasEvidencias != null && request.NuevasEvidencias.Count > 0)
             {
-                foreach (var ev in request.NuevasEvidencias)
-                {
-                    if (string.IsNullOrWhiteSpace(ev.DatosBase64)) continue;
-                    if (ev.DatosBase64.Length > 7_500_000)
-                        throw new InvalidOperationException($"La imagen '{ev.NombreArchivo}' excede el tamaño máximo permitido.");
-                    mov.Evidencias.Add(new PresupuestoEvidencia
-                    {
-                        NombreArchivo = string.IsNullOrWhiteSpace(ev.NombreArchivo) ? "evidencia.jpg" : ev.NombreArchivo.Trim(),
-                        ContentType = string.IsNullOrWhiteSpace(ev.ContentType) ? "image/jpeg" : ev.ContentType.Trim(),
-                        DatosBase64 = ev.DatosBase64,
-                        FechaSubida = DateTime.UtcNow
-                    });
-                }
+                throw new InvalidOperationException("El almacenamiento de imágenes en Base64 fue deshabilitado. Sube las fotografías mediante el endpoint de evidencias en R2.");
             }
 
             await _context.SaveChangesAsync();
+
+            foreach (var item in r2KeysToDelete)
+            {
+                await TryDeleteR2ObjectSafelyAsync(item.EvidenciaId, item.MovId, item.ObjectKey);
+            }
 
             var valoresNuevos = JsonSerializer.Serialize(new
             {
@@ -765,5 +787,434 @@ public class PresupuestosService : IPresupuestosService
             await tx.RollbackAsync();
             throw;
         }
+    }
+
+    // ==================== EVIDENCIAS EN CLOUDFLARE R2 ====================
+
+    private static string SanitizarNombreArchivo(string? nombreOriginal, string contentType)
+    {
+        var baseName = Path.GetFileName(nombreOriginal ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(baseName))
+            baseName = contentType.Contains("webp", StringComparison.OrdinalIgnoreCase) ? "evidencia.webp"
+                : contentType.Contains("png", StringComparison.OrdinalIgnoreCase) ? "evidencia.png"
+                : "evidencia.jpg";
+
+        var cleanChars = baseName.Select(c => char.IsLetterOrDigit(c) || c == '.' || c == '-' || c == '_' ? c : '_').ToArray();
+        var clean = new string(cleanChars);
+        if (clean.Length > 80)
+        {
+            var ext = Path.GetExtension(clean);
+            clean = clean[..Math.Max(1, 80 - ext.Length)] + ext;
+        }
+        return clean;
+    }
+
+    private static bool EsImagenValidaPorMagicBytes(ReadOnlySpan<byte> header, string contentType)
+    {
+        if (header.Length < 4) return false;
+
+        // JPEG: FF D8 FF
+        if (header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF)
+            return true;
+
+        // PNG: 89 50 4E 47
+        if (header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47)
+            return true;
+
+        // WEBP: RIFF....WEBP
+        if (header.Length >= 12 &&
+            header[0] == 'R' && header[1] == 'I' && header[2] == 'F' && header[3] == 'F' &&
+            header[8] == 'W' && header[9] == 'E' && header[10] == 'B' && header[11] == 'P')
+            return true;
+
+        // HEIC/HEIF: ....ftyp
+        if (header.Length >= 8 &&
+            header[4] == 'f' && header[5] == 't' && header[6] == 'y' && header[7] == 'p' &&
+            (contentType.Contains("heic", StringComparison.OrdinalIgnoreCase) || contentType.Contains("heif", StringComparison.OrdinalIgnoreCase)))
+            return true;
+
+        return false;
+    }
+
+    private async Task TryDeleteR2ObjectSafelyAsync(int evidenciaId, int movimientoId, string objectKey)
+    {
+        if (_r2Storage == null || !_r2Storage.IsConfigured || string.IsNullOrWhiteSpace(objectKey))
+            return;
+
+        // Evitar borrar objetos que pertenezcan a otra evidencia/movimiento
+        bool compartido = await _context.PresupuestoEvidencias.AnyAsync(e => e.ObjectKey == objectKey && e.Id != evidenciaId);
+        if (compartido)
+            return;
+
+        try
+        {
+            await _r2Storage.DeleteAsync(objectKey);
+        }
+        catch (Exception ex)
+        {
+            var pendiente = await _context.PresupuestoEvidenciasPendientesR2
+                .FirstOrDefaultAsync(p => p.ObjectKey == objectKey);
+
+            if (pendiente == null)
+            {
+                _context.PresupuestoEvidenciasPendientesR2.Add(new PresupuestoEvidenciaEliminacionPendiente
+                {
+                    EvidenciaIdOriginal = evidenciaId,
+                    MovimientoPresupuestoId = movimientoId,
+                    ObjectKey = objectKey,
+                    UltimoError = ex.Message.Length > 500 ? ex.Message[..500] : ex.Message,
+                    Intentos = 1,
+                    FechaRegistro = DateTime.UtcNow,
+                    FechaUltimoIntento = DateTime.UtcNow
+                });
+            }
+            else
+            {
+                pendiente.Intentos++;
+                pendiente.UltimoError = ex.Message.Length > 500 ? ex.Message[..500] : ex.Message;
+                pendiente.FechaUltimoIntento = DateTime.UtcNow;
+            }
+            await _context.SaveChangesAsync();
+        }
+    }
+
+    public async Task<PresupuestoEvidenciaDto> SubirEvidenciaAsync(
+        int movimientoId,
+        Stream archivoStream,
+        string nombreArchivo,
+        string contentType,
+        long tamanoBytes,
+        int userId,
+        string userName,
+        bool isAdmin)
+    {
+        if (_r2Storage == null || !_r2Storage.IsConfigured)
+            throw new InvalidOperationException("El almacenamiento en Cloudflare R2 no está configurado en el servidor.");
+
+        if (tamanoBytes <= 0)
+            throw new InvalidOperationException("El archivo de evidencia está vacío.");
+        if (tamanoBytes > MaxEvidenciaBytes)
+            throw new InvalidOperationException($"La imagen '{nombreArchivo}' supera el límite permitido de 5 MB.");
+
+        var normalizedType = string.IsNullOrWhiteSpace(contentType) ? string.Empty : contentType.Trim().ToLowerInvariant();
+        if (normalizedType == "image/jpg") normalizedType = "image/jpeg";
+
+        var ext = Path.GetExtension(nombreArchivo ?? string.Empty);
+        if (!AllowedContentTypes.Contains(normalizedType) || (!string.IsNullOrWhiteSpace(ext) && !AllowedExtensions.Contains(ext)))
+            throw new InvalidOperationException($"Formato no permitido para '{nombreArchivo}'. Solo se aceptan imágenes JPG, PNG, WEBP o HEIC.");
+
+        var mov = await _context.MovimientosPresupuesto
+            .FirstOrDefaultAsync(m => m.Id == movimientoId)
+            ?? throw new KeyNotFoundException("Movimiento de presupuesto no encontrado.");
+
+        if (mov.TipoMovimiento != "EGRESO")
+            throw new InvalidOperationException("Solo se pueden adjuntar evidencias a movimientos de tipo EGRESO.");
+        if (mov.Estado == "CANCELADO")
+            throw new InvalidOperationException("No se pueden adjuntar evidencias a un egreso cancelado.");
+
+        bool canOperateAll = isAdmin
+            || await _authService.HasPermissionAsync(userName, "presupuestos_administrar")
+            || await _authService.HasPermissionAsync(userName, "presupuestos_ver_todos");
+
+        if (!canOperateAll && !await UserBelongsToAreaAsync(mov.AreaId, userId))
+            throw new UnauthorizedAccessException("No tienes permiso para adjuntar evidencias en esta área.");
+
+        using var buffer = new MemoryStream();
+        await archivoStream.CopyToAsync(buffer);
+        var bytes = buffer.ToArray();
+
+        if (bytes.Length == 0 || bytes.Length > MaxEvidenciaBytes)
+            throw new InvalidOperationException($"La imagen '{nombreArchivo}' excede el tamaño máximo permitido de 5 MB.");
+
+        if (!EsImagenValidaPorMagicBytes(bytes.AsSpan(0, Math.Min(16, bytes.Length)), normalizedType))
+            throw new InvalidOperationException($"El contenido de '{nombreArchivo}' no corresponde a una imagen válida.");
+
+        var safeName = SanitizarNombreArchivo(nombreArchivo, normalizedType);
+        var objectKey = $"presupuestos/area-{mov.AreaId}/mov-{mov.Id}/{Guid.NewGuid():N}-{safeName}";
+
+        buffer.Position = 0;
+        await _r2Storage.UploadAsync(objectKey, buffer, normalizedType);
+
+        var evidencia = new PresupuestoEvidencia
+        {
+            MovimientoPresupuestoId = mov.Id,
+            NombreArchivo = safeName,
+            ContentType = normalizedType,
+            DatosBase64 = null,
+            ObjectKey = objectKey,
+            TamanoBytes = bytes.LongLength,
+            Almacenamiento = "R2",
+            FechaSubida = DateTime.UtcNow
+        };
+
+        try
+        {
+            _context.PresupuestoEvidencias.Add(evidencia);
+            _context.Auditoria.Add(new Auditoria
+            {
+                UsuarioId = userId,
+                UsuarioNombre = userName,
+                Accion = "SUBIR_EVIDENCIA_PRESUPUESTO",
+                Entidad = "PresupuestoEvidencia",
+                EntidadId = mov.Id.ToString(),
+                FechaHora = DateTime.UtcNow,
+                Descripcion = $"Evidencia '{safeName}' ({bytes.LongLength} bytes) subida a R2 para egreso #{mov.Id}"
+            });
+            await _context.SaveChangesAsync();
+        }
+        catch
+        {
+            try { await _r2Storage.DeleteAsync(objectKey); } catch { }
+            throw;
+        }
+
+        return new PresupuestoEvidenciaDto(
+            evidencia.Id,
+            evidencia.NombreArchivo,
+            evidencia.ContentType,
+            evidencia.TamanoBytes,
+            evidencia.Almacenamiento,
+            evidencia.FechaSubida);
+    }
+
+    public async Task<EvidenciaContenidoResult> ObtenerEvidenciaContenidoAsync(int evidenciaId, int userId, string userName, bool isAdmin)
+    {
+        var ev = await _context.PresupuestoEvidencias
+            .AsNoTracking()
+            .Include(e => e.MovimientoPresupuesto)
+            .FirstOrDefaultAsync(e => e.Id == evidenciaId)
+            ?? throw new KeyNotFoundException("Evidencia no encontrada.");
+
+        if (ev.MovimientoPresupuesto == null)
+            throw new KeyNotFoundException("Movimiento asociado no encontrado.");
+
+        bool canViewAll = await CanViewAllAreasAsync(userName, isAdmin)
+            || await _authService.HasPermissionAsync(userName, Constants.Permissions.PresupuestosConsultarTodos);
+
+        if (!canViewAll && !await UserBelongsToAreaAsync(ev.MovimientoPresupuesto.AreaId, userId))
+            throw new UnauthorizedAccessException("No tienes permiso para consultar evidencias de esta área.");
+
+        if (!string.IsNullOrWhiteSpace(ev.ObjectKey))
+        {
+            if (_r2Storage != null && _r2Storage.IsConfigured)
+            {
+                var r2Obj = await _r2Storage.GetObjectAsync(ev.ObjectKey);
+                if (r2Obj != null)
+                {
+                    var ct = string.IsNullOrWhiteSpace(ev.ContentType) ? r2Obj.ContentType : ev.ContentType;
+                    return new EvidenciaContenidoResult(r2Obj.Content, ct, ev.NombreArchivo, r2Obj);
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(ev.DatosBase64))
+        {
+            var bytes = DecodeBase64Image(ev.DatosBase64);
+            var ms = new MemoryStream(bytes);
+            var ct = string.IsNullOrWhiteSpace(ev.ContentType) ? "image/jpeg" : ev.ContentType;
+            return new EvidenciaContenidoResult(ms, ct, ev.NombreArchivo, ms);
+        }
+
+        throw new KeyNotFoundException("El archivo de la evidencia no se encuentra disponible.");
+    }
+
+    public async Task EliminarEvidenciaAsync(int movimientoId, int evidenciaId, int userId, string userName, bool isAdmin)
+    {
+        var mov = await _context.MovimientosPresupuesto
+            .FirstOrDefaultAsync(m => m.Id == movimientoId)
+            ?? throw new KeyNotFoundException("Movimiento de presupuesto no encontrado.");
+
+        if (mov.TipoMovimiento != "EGRESO")
+            throw new InvalidOperationException("Solo se pueden eliminar evidencias de movimientos de tipo EGRESO.");
+        if (mov.Estado == "CANCELADO")
+            throw new InvalidOperationException("No se pueden eliminar evidencias de un egreso cancelado.");
+
+        bool canOperateAll = isAdmin
+            || await _authService.HasPermissionAsync(userName, "presupuestos_administrar")
+            || await _authService.HasPermissionAsync(userName, "presupuestos_ver_todos");
+
+        if (!canOperateAll && !await UserBelongsToAreaAsync(mov.AreaId, userId))
+            throw new UnauthorizedAccessException("No tienes permiso para eliminar evidencias de esta área.");
+
+        var ev = await _context.PresupuestoEvidencias
+            .FirstOrDefaultAsync(e => e.Id == evidenciaId && e.MovimientoPresupuestoId == movimientoId)
+            ?? throw new KeyNotFoundException("Evidencia no encontrada en este movimiento.");
+
+        var objectKey = ev.ObjectKey;
+        var nombreArchivo = ev.NombreArchivo;
+
+        _context.PresupuestoEvidencias.Remove(ev);
+        _context.Auditoria.Add(new Auditoria
+        {
+            UsuarioId = userId,
+            UsuarioNombre = userName,
+            Accion = "ELIMINAR_EVIDENCIA_PRESUPUESTO",
+            Entidad = "PresupuestoEvidencia",
+            EntidadId = evidenciaId.ToString(),
+            FechaHora = DateTime.UtcNow,
+            Descripcion = $"Evidencia '{nombreArchivo}' eliminada del egreso #{movimientoId}"
+        });
+
+        await _context.SaveChangesAsync();
+
+        if (!string.IsNullOrWhiteSpace(objectKey))
+        {
+            await TryDeleteR2ObjectSafelyAsync(evidenciaId, movimientoId, objectKey);
+        }
+    }
+
+    private static byte[] DecodeBase64Image(string datosBase64)
+    {
+        var raw = datosBase64.Trim();
+        var commaIdx = raw.IndexOf(',');
+        if (raw.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && commaIdx >= 0)
+            raw = raw[(commaIdx + 1)..];
+        return Convert.FromBase64String(raw);
+    }
+
+    public async Task<EvidenciaMigracionEstadoDto> GetEstadoMigracionR2Async()
+    {
+        var all = await _context.PresupuestoEvidencias
+            .AsNoTracking()
+            .Select(e => new
+            {
+                e.Id,
+                HasKey = e.ObjectKey != null && e.ObjectKey != "",
+                HasBase64 = e.DatosBase64 != null && e.DatosBase64 != "",
+                Base64Len = e.DatosBase64 != null ? (long)e.DatosBase64.Length : 0L,
+                e.Almacenamiento
+            })
+            .ToListAsync();
+
+        int total = all.Count;
+        int enR2 = all.Count(x => x.HasKey && x.Almacenamiento == "R2");
+        int pendientes = all.Count(x => !x.HasKey && x.HasBase64);
+        int conBase64 = all.Count(x => x.HasBase64);
+        long liberableBytes = all.Where(x => x.HasKey && x.HasBase64).Sum(x => x.Base64Len);
+        int pendientesEliminar = await _context.PresupuestoEvidenciasPendientesR2.CountAsync();
+
+        return new EvidenciaMigracionEstadoDto(
+            total,
+            enR2,
+            pendientes,
+            conBase64,
+            pendientesEliminar,
+            liberableBytes,
+            Math.Round(liberableBytes / (1024.0 * 1024.0), 2),
+            _r2Storage?.IsConfigured ?? false);
+    }
+
+    public async Task<EvidenciaMigracionReporteDto> MigrarEvidenciasAR2Async(int batchSize = 25)
+    {
+        if (_r2Storage == null || !_r2Storage.IsConfigured)
+            throw new InvalidOperationException("El almacenamiento en Cloudflare R2 no está configurado en las variables de entorno.");
+
+        if (batchSize <= 0) batchSize = 25;
+        if (batchSize > 200) batchSize = 200;
+
+        int totalEncontradas = await _context.PresupuestoEvidencias
+            .CountAsync(e => (e.ObjectKey == null || e.ObjectKey == "") && e.DatosBase64 != null && e.DatosBase64 != "");
+
+        var lote = await _context.PresupuestoEvidencias
+            .Include(e => e.MovimientoPresupuesto)
+            .Where(e => (e.ObjectKey == null || e.ObjectKey == "") && e.DatosBase64 != null && e.DatosBase64 != "")
+            .OrderBy(e => e.Id)
+            .Take(batchSize)
+            .ToListAsync();
+
+        int migradas = 0;
+        var errores = new List<EvidenciaMigracionErrorDto>();
+
+        foreach (var ev in lote)
+        {
+            try
+            {
+                var bytes = DecodeBase64Image(ev.DatosBase64!);
+                var areaId = ev.MovimientoPresupuesto?.AreaId ?? 0;
+                var ct = string.IsNullOrWhiteSpace(ev.ContentType) ? "image/jpeg" : ev.ContentType.Trim();
+                var safeName = SanitizarNombreArchivo(ev.NombreArchivo, ct);
+                // Clave determinística por Id de evidencia para evitar duplicados si se reejecuta
+                var objectKey = $"presupuestos/area-{areaId}/mov-{ev.MovimientoPresupuestoId}/ev-{ev.Id}-{safeName}";
+
+                if (!await _r2Storage.ExistsAsync(objectKey))
+                {
+                    using var ms = new MemoryStream(bytes);
+                    await _r2Storage.UploadAsync(objectKey, ms, ct);
+                }
+
+                if (!await _r2Storage.ExistsAsync(objectKey))
+                    throw new IOException("No se pudo verificar la existencia del archivo subido en Cloudflare R2.");
+
+                ev.ObjectKey = objectKey;
+                ev.TamanoBytes = bytes.LongLength;
+                ev.Almacenamiento = "R2";
+                // No se elimina DatosBase64 hasta verificar y autorizar limpieza posterior
+                await _context.SaveChangesAsync();
+                migradas++;
+            }
+            catch (Exception ex)
+            {
+                errores.Add(new EvidenciaMigracionErrorDto(
+                    ev.Id,
+                    ev.MovimientoPresupuestoId,
+                    ev.NombreArchivo,
+                    ex.Message));
+            }
+        }
+
+        int pendientesRestantes = await _context.PresupuestoEvidencias
+            .CountAsync(e => (e.ObjectKey == null || e.ObjectKey == "") && e.DatosBase64 != null && e.DatosBase64 != "");
+
+        var liberableBytesList = await _context.PresupuestoEvidencias
+            .AsNoTracking()
+            .Where(e => e.ObjectKey != null && e.ObjectKey != "" && e.DatosBase64 != null && e.DatosBase64 != "")
+            .Select(e => (long)e.DatosBase64!.Length)
+            .ToListAsync();
+        long liberableBytes = liberableBytesList.Sum();
+
+        return new EvidenciaMigracionReporteDto(
+            totalEncontradas,
+            lote.Count,
+            migradas,
+            errores.Count,
+            pendientesRestantes,
+            liberableBytes,
+            Math.Round(liberableBytes / (1024.0 * 1024.0), 2),
+            errores);
+    }
+
+    public async Task<int> ReintentarEliminacionesPendientesR2Async()
+    {
+        if (_r2Storage == null || !_r2Storage.IsConfigured)
+            throw new InvalidOperationException("El almacenamiento en Cloudflare R2 no está configurado.");
+
+        var pendientes = await _context.PresupuestoEvidenciasPendientesR2.ToListAsync();
+        int eliminados = 0;
+
+        foreach (var item in pendientes)
+        {
+            bool aunReferenciado = await _context.PresupuestoEvidencias.AnyAsync(e => e.ObjectKey == item.ObjectKey);
+            if (aunReferenciado)
+            {
+                _context.PresupuestoEvidenciasPendientesR2.Remove(item);
+                continue;
+            }
+
+            try
+            {
+                await _r2Storage.DeleteAsync(item.ObjectKey);
+                _context.PresupuestoEvidenciasPendientesR2.Remove(item);
+                eliminados++;
+            }
+            catch (Exception ex)
+            {
+                item.Intentos++;
+                item.UltimoError = ex.Message.Length > 500 ? ex.Message[..500] : ex.Message;
+                item.FechaUltimoIntento = DateTime.UtcNow;
+            }
+        }
+
+        await _context.SaveChangesAsync();
+        return eliminados;
     }
 }

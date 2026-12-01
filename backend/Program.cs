@@ -40,6 +40,12 @@ if (args.Contains("--test-reportes"))
     Environment.Exit(code);
 }
 
+if (args.Contains("--test-evidencias-r2"))
+{
+    var code = await OmegaTesoreria.Api.Tests.EvidenciasR2Tests.RunAllTestsAsync();
+    Environment.Exit(code);
+}
+
 // Soporte para despliegue en web pública (Render, Railway, Fly.io, etc.)
 var port = Environment.GetEnvironmentVariable("PORT");
 if (!string.IsNullOrEmpty(port))
@@ -126,6 +132,7 @@ else
 }
 
 // 2. Dependency Injection
+builder.Services.AddSingleton<IR2StorageService, R2StorageService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<ITesoreriaService, TesoreriaService>();
 builder.Services.AddScoped<IVentasService, VentasService>();
@@ -192,6 +199,48 @@ using (var scope = app.Services.CreateScope())
 {
     var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await DbInitializer.InitializeAsync(context);
+
+    if (args.Contains("--migrar-evidencias-r2"))
+    {
+        var presupuestos = scope.ServiceProvider.GetRequiredService<IPresupuestosService>();
+        int batchSize = 25;
+        var batchArg = args.FirstOrDefault(a => a.StartsWith("--batch=", StringComparison.OrdinalIgnoreCase));
+        if (batchArg != null && int.TryParse(batchArg.Split('=')[1], out var parsed))
+            batchSize = parsed;
+
+        Console.WriteLine("==================================================");
+        Console.WriteLine("Migración segura de evidencias hacia Cloudflare R2");
+        Console.WriteLine("==================================================");
+
+        int totalMigradas = 0;
+        int totalFallidas = 0;
+        OmegaTesoreria.Api.DTOs.EvidenciaMigracionReporteDto? ultimoReporte = null;
+
+        while (true)
+        {
+            var reporte = await presupuestos.MigrarEvidenciasAR2Async(batchSize);
+            ultimoReporte = reporte;
+            totalMigradas += reporte.MigradasCorrectamente;
+            totalFallidas += reporte.FallidasEnLote;
+
+            Console.WriteLine($"Lote procesado: {reporte.ProcesadasEnLote} | Migradas: {reporte.MigradasCorrectamente} | Fallidas: {reporte.FallidasEnLote} | Pendientes: {reporte.PendientesRestantes}");
+            foreach (var err in reporte.Errores)
+                Console.WriteLine($"  [ERROR] Evidencia #{err.EvidenciaId} (Mov #{err.MovimientoPresupuestoId}, {err.NombreArchivo}): {err.Error}");
+
+            if (reporte.ProcesadasEnLote == 0 || reporte.PendientesRestantes == 0 || reporte.MigradasCorrectamente == 0)
+                break;
+        }
+
+        var estado = await presupuestos.GetEstadoMigracionR2Async();
+        Console.WriteLine("==================================================");
+        Console.WriteLine($"Total evidencias en BD: {estado.TotalEvidencias}");
+        Console.WriteLine($"Migradas en esta ejecución: {totalMigradas}");
+        Console.WriteLine($"Fallidas en esta ejecución: {totalFallidas}");
+        Console.WriteLine($"Pendientes restantes: {estado.PendientesDeMigrar}");
+        Console.WriteLine($"Espacio aprox. liberable en Neon (Base64 conservado hasta autorización): {estado.EspacioAproximadoLiberableMb:N2} MB ({estado.EspacioAproximadoLiberableBytes:N0} bytes)");
+        Console.WriteLine("==================================================");
+        Environment.Exit(totalFallidas > 0 ? 1 : 0);
+    }
 }
 
 if (app.Environment.IsDevelopment())

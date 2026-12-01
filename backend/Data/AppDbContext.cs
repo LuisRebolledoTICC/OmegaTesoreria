@@ -41,6 +41,7 @@ public class AppDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<PresupuestoArea> PresupuestosArea => Set<PresupuestoArea>();
     public DbSet<MovimientoPresupuesto> MovimientosPresupuesto => Set<MovimientoPresupuesto>();
     public DbSet<PresupuestoEvidencia> PresupuestoEvidencias => Set<PresupuestoEvidencia>();
+    public DbSet<PresupuestoEvidenciaEliminacionPendiente> PresupuestoEvidenciasPendientesR2 => Set<PresupuestoEvidenciaEliminacionPendiente>();
     public DbSet<PresupuestoMovimientoHistorial> PresupuestoMovimientosHistorial => Set<PresupuestoMovimientoHistorial>();
 
     // Módulo Deudas y Eventos
@@ -345,6 +346,9 @@ public class AppDbContext : DbContext, IDataProtectionKeyContext
         modelBuilder.Entity<MovimientoPresupuesto>().HasIndex(m => m.FechaMovimiento);
         modelBuilder.Entity<MovimientoPresupuesto>().HasIndex(m => m.TipoMovimiento);
         modelBuilder.Entity<MovimientoPresupuesto>().HasIndex(m => m.Estado);
+
+        modelBuilder.Entity<PresupuestoEvidencia>().HasIndex(e => e.ObjectKey);
+        modelBuilder.Entity<PresupuestoEvidenciaEliminacionPendiente>().HasIndex(p => p.ObjectKey);
 
         // ========== Relaciones Deudas y Eventos ==========
         modelBuilder.Entity<ActividadDeuda>()

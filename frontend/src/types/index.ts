@@ -391,14 +391,20 @@ export interface PresupuestoEvidencia {
   id: number;
   nombreArchivo: string;
   contentType: string;
-  datosBase64: string;
+  tamanoBytes?: number | null;
+  almacenamiento?: string;
   fechaSubida: string;
 }
 
-export interface PresupuestoEvidenciaInput {
-  nombreArchivo: string;
-  contentType: string;
-  datosBase64: string;
+export interface EvidenciaMigracionEstado {
+  totalEvidencias: number;
+  almacenadasEnR2: number;
+  pendientesDeMigrar: number;
+  conBase64AunPresente: number;
+  eliminacionesPendientesR2: number;
+  espacioAproximadoLiberableBytes: number;
+  espacioAproximadoLiberableMb: number;
+  r2Configurado: boolean;
 }
 
 export interface PresupuestoMovimientoHistorial {

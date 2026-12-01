@@ -30,10 +30,10 @@ import {
   PresupuestoAreaResumen,
   PresupuestoAreaDetalle,
   MovimientoPresupuesto,
-  PresupuestoEvidenciaInput,
   PresupuestoEvidencia
 } from '../types';
 import { api } from '../services/api';
+import { compressReceiptImage } from '../utils/imageCompression';
 import { useAuth } from '../context/AuthContext';
 
 interface PresupuestosViewProps {
@@ -91,7 +91,10 @@ export const PresupuestosView: React.FC<PresupuestosViewProps> = ({ cajas, onBal
   const [egresoFecha, setEgresoFecha] = useState(() => new Date().toISOString().slice(0, 10));
   const [egresoDescripcion, setEgresoDescripcion] = useState('');
   const [existingEvidencias, setExistingEvidencias] = useState<PresupuestoEvidencia[]>([]);
-  const [newEvidencias, setNewEvidencias] = useState<PresupuestoEvidenciaInput[]>([]);
+  const [newEvidencias, setNewEvidencias] = useState<{ file: File; previewUrl: string }[]>([]);
+  const [evidenciaUrls, setEvidenciaUrls] = useState<Record<number, string>>({});
+  const [loadingEvidencias, setLoadingEvidencias] = useState(false);
+  const [evidenciasLoadError, setEvidenciasLoadError] = useState<string | null>(null);
   const [egresoError, setEgresoError] = useState<string | null>(null);
   const [savingEgreso, setSavingEgreso] = useState(false);
 
@@ -179,6 +182,63 @@ export const PresupuestosView: React.FC<PresupuestosViewProps> = ({ cajas, onBal
     onBalanceChanged();
   };
 
+  const clearNewEvidencias = () => {
+    setNewEvidencias((prev) => {
+      prev.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+      return [];
+    });
+  };
+
+  // Carga bajo demanda de imágenes desde R2 únicamente al abrir el visor o el modal de edición
+  useEffect(() => {
+    const targetEvidencias = evidenciasModalMov
+      ? evidenciasModalMov.evidencias
+      : showEgresoModal
+      ? existingEvidencias
+      : [];
+
+    if (targetEvidencias.length === 0) {
+      setEvidenciasLoadError(null);
+      return;
+    }
+
+    let cancelled = false;
+    const createdUrls: string[] = [];
+
+    const loadImages = async () => {
+      setLoadingEvidencias(true);
+      setEvidenciasLoadError(null);
+      try {
+        const entries = await Promise.all(
+          targetEvidencias.map(async (ev) => {
+            const url = await api.obtenerEvidenciaUrl(ev.id);
+            createdUrls.push(url);
+            return [ev.id, url] as const;
+          })
+        );
+        if (!cancelled) {
+          setEvidenciaUrls((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+        } else {
+          createdUrls.forEach((u) => URL.revokeObjectURL(u));
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          setEvidenciasLoadError(err?.message || 'No se pudieron cargar algunas evidencias.');
+        }
+      } finally {
+        if (!cancelled) setLoadingEvidencias(false);
+      }
+    };
+
+    loadImages();
+
+    return () => {
+      cancelled = true;
+      createdUrls.forEach((u) => URL.revokeObjectURL(u));
+      setEvidenciaUrls({});
+    };
+  }, [evidenciasModalMov, showEgresoModal, existingEvidencias]);
+
   // --- Handlers de Egreso ---
   const handleOpenRegistrarEgreso = () => {
     setEditingEgreso(null);
@@ -187,7 +247,7 @@ export const PresupuestosView: React.FC<PresupuestosViewProps> = ({ cajas, onBal
     setEgresoFecha(new Date().toISOString().slice(0, 10));
     setEgresoDescripcion('');
     setExistingEvidencias([]);
-    setNewEvidencias([]);
+    clearNewEvidencias();
     setEgresoError(null);
     setShowEgresoModal(true);
   };
@@ -199,7 +259,7 @@ export const PresupuestosView: React.FC<PresupuestosViewProps> = ({ cajas, onBal
     setEgresoFecha(new Date(mov.fechaMovimiento).toISOString().slice(0, 10));
     setEgresoDescripcion(mov.descripcion || '');
     setExistingEvidencias(mov.evidencias || []);
-    setNewEvidencias([]);
+    clearNewEvidencias();
     setEgresoError(null);
     setShowEgresoModal(true);
   };
@@ -208,30 +268,19 @@ export const PresupuestosView: React.FC<PresupuestosViewProps> = ({ cajas, onBal
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    const loaded: PresupuestoEvidenciaInput[] = [];
+    setEgresoError(null);
+    const loaded: { file: File; previewUrl: string }[] = [];
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
-      if (!file.type.startsWith('image/')) {
-        setEgresoError(`El archivo "${file.name}" no es una imagen válida.`);
-        continue;
+      try {
+        const compressed = await compressReceiptImage(file);
+        loaded.push({
+          file: compressed,
+          previewUrl: URL.createObjectURL(compressed),
+        });
+      } catch (err: any) {
+        setEgresoError(err?.message || `No se pudo procesar "${file.name}".`);
       }
-      if (file.size > 5 * 1024 * 1024) {
-        setEgresoError(`La imagen "${file.name}" supera el límite de 5 MB.`);
-        continue;
-      }
-
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
-        reader.readAsDataURL(file);
-      });
-
-      loaded.push({
-        nombreArchivo: file.name,
-        contentType: file.type,
-        datosBase64: base64,
-      });
     }
 
     if (loaded.length > 0) {
@@ -261,31 +310,43 @@ export const PresupuestosView: React.FC<PresupuestosViewProps> = ({ cajas, onBal
     setEgresoError(null);
     try {
       const fechaIso = new Date(`${egresoFecha}T12:00:00Z`).toISOString();
+      let movId: number;
       if (editingEgreso) {
-        await api.editarEgresoPresupuesto(editingEgreso.id, {
+        const updated = await api.editarEgresoPresupuesto(editingEgreso.id, {
           concepto: egresoConcepto.trim(),
           importe: imp,
           fecha: fechaIso,
           descripcion: egresoDescripcion.trim() || undefined,
           conservarEvidenciaIds: existingEvidencias.map((ev) => ev.id),
-          nuevasEvidencias: newEvidencias,
         });
-        showToast('Egreso actualizado y saldo recalculado correctamente.');
+        movId = updated.id;
       } else {
-        await api.registrarEgresoPresupuesto({
+        const created = await api.registrarEgresoPresupuesto({
           areaId: selectedAreaId,
           concepto: egresoConcepto.trim(),
           importe: imp,
           fecha: fechaIso,
           descripcion: egresoDescripcion.trim() || undefined,
-          evidencias: newEvidencias,
         });
-        showToast('Egreso registrado correctamente.');
+        movId = created.id;
+        // Si falla la subida a R2, dejar el modal en modo edición de este movimiento para no duplicarlo al reintentar
+        setEditingEgreso(created);
       }
+
+      if (newEvidencias.length > 0) {
+        await api.subirEvidenciasPresupuesto(
+          movId,
+          newEvidencias.map((ev) => ev.file)
+        );
+      }
+
+      showToast(editingEgreso ? 'Egreso actualizado correctamente.' : 'Egreso registrado correctamente.');
+      clearNewEvidencias();
       setShowEgresoModal(false);
       await refreshAll();
     } catch (err: any) {
-      setEgresoError(err.message || 'Error al guardar el egreso.');
+      setEgresoError(err.message || 'Error al guardar el egreso o subir la evidencia a R2.');
+      await refreshAll();
     } finally {
       setSavingEgreso(false);
     }
@@ -1074,7 +1135,13 @@ export const PresupuestosView: React.FC<PresupuestosViewProps> = ({ cajas, onBal
                   <div className="mt-2.5 grid grid-cols-3 gap-2">
                     {existingEvidencias.map((ev) => (
                       <div key={ev.id} className="relative group rounded-lg overflow-hidden border border-slate-200 bg-slate-50">
-                        <img src={ev.datosBase64} alt={ev.nombreArchivo} className="w-full h-20 object-cover" />
+                        {evidenciaUrls[ev.id] ? (
+                          <img src={evidenciaUrls[ev.id]} alt={ev.nombreArchivo} className="w-full h-20 object-cover" />
+                        ) : (
+                          <div className="w-full h-20 flex items-center justify-center text-[10px] text-slate-400 px-1 text-center">
+                            {loadingEvidencias ? 'Cargando...' : ev.nombreArchivo}
+                          </div>
+                        )}
                         <button
                           type="button"
                           onClick={() => setExistingEvidencias((prev) => prev.filter((x) => x.id !== ev.id))}
@@ -1087,10 +1154,16 @@ export const PresupuestosView: React.FC<PresupuestosViewProps> = ({ cajas, onBal
                     ))}
                     {newEvidencias.map((ev, idx) => (
                       <div key={idx} className="relative group rounded-lg overflow-hidden border border-emerald-200 bg-emerald-50">
-                        <img src={ev.datosBase64} alt={ev.nombreArchivo} className="w-full h-20 object-cover" />
+                        <img src={ev.previewUrl} alt={ev.file.name} className="w-full h-20 object-cover" />
                         <button
                           type="button"
-                          onClick={() => setNewEvidencias((prev) => prev.filter((_, i) => i !== idx))}
+                          onClick={() =>
+                            setNewEvidencias((prev) => {
+                              const removed = prev[idx];
+                              if (removed) URL.revokeObjectURL(removed.previewUrl);
+                              return prev.filter((_, i) => i !== idx);
+                            })
+                          }
                           className="absolute top-1 right-1 p-1 bg-red-600 text-white rounded-full opacity-90 hover:opacity-100"
                           title="Quitar imagen"
                         >
@@ -1422,11 +1495,27 @@ export const PresupuestosView: React.FC<PresupuestosViewProps> = ({ cajas, onBal
               </button>
             </div>
             <div className="p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {evidenciasLoadError && (
+                <div className="sm:col-span-2 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                  {evidenciasLoadError}
+                </div>
+              )}
               {evidenciasModalMov.evidencias.map((ev) => (
                 <div key={ev.id} className="rounded-xl border border-slate-200 overflow-hidden bg-slate-50">
-                  <img src={ev.datosBase64} alt={ev.nombreArchivo} className="w-full max-h-72 object-contain bg-white" />
-                  <div className="p-2 text-[11px] text-slate-600 truncate border-t border-slate-200">
-                    {ev.nombreArchivo}
+                  {evidenciaUrls[ev.id] ? (
+                    <img src={evidenciaUrls[ev.id]} alt={ev.nombreArchivo} className="w-full max-h-72 object-contain bg-white" />
+                  ) : (
+                    <div className="w-full h-48 flex items-center justify-center bg-white text-xs text-slate-400">
+                      {loadingEvidencias ? 'Cargando imagen...' : 'No disponible'}
+                    </div>
+                  )}
+                  <div className="p-2 text-[11px] text-slate-600 truncate border-t border-slate-200 flex items-center justify-between gap-2">
+                    <span className="truncate">{ev.nombreArchivo}</span>
+                    {ev.tamanoBytes ? (
+                      <span className="text-[10px] text-slate-400 shrink-0">
+                        {(ev.tamanoBytes / 1024).toFixed(0)} KB
+                      </span>
+                    ) : null}
                   </div>
                 </div>
               ))}

@@ -266,4 +266,160 @@ public class PresupuestosController : ControllerBase
             return BadRequest(new { message = ex.Message });
         }
     }
+
+    // ==================== EVIDENCIAS EN CLOUDFLARE R2 ====================
+
+    // POST: api/presupuestos/egresos/{movimientoId}/evidencias
+    [HttpPost("egresos/{movimientoId}/evidencias")]
+    [RequestSizeLimit(25_000_000)]
+    public async Task<IActionResult> SubirEvidencias(int movimientoId, [FromForm] List<IFormFile> archivos)
+    {
+        if (await HasOnlyReadPermissionAsync())
+            return StatusCode(403, new { message = "Tu permiso es de solo consulta. No puedes subir evidencias." });
+
+        if (!await HasAnyPermissionAsync("presupuestos_egresos_registrar", "presupuestos_egresos_editar", "presupuestos_administrar"))
+            return Forbid();
+
+        if (archivos == null || archivos.Count == 0)
+            return BadRequest(new { message = "Debes seleccionar al menos una fotografía." });
+
+        try
+        {
+            var subidas = new List<PresupuestoEvidenciaDto>();
+            foreach (var archivo in archivos)
+            {
+                await using var stream = archivo.OpenReadStream();
+                var dto = await _presupuestosService.SubirEvidenciaAsync(
+                    movimientoId,
+                    stream,
+                    archivo.FileName,
+                    archivo.ContentType,
+                    archivo.Length,
+                    GetUserId(),
+                    GetUserName(),
+                    IsAdmin());
+                subidas.Add(dto);
+            }
+            return Ok(subidas);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(403, new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    // GET: api/presupuestos/evidencias/{evidenciaId}
+    [HttpGet("evidencias/{evidenciaId}")]
+    public async Task<IActionResult> ObtenerEvidencia(int evidenciaId)
+    {
+        if (!await HasAnyPermissionAsync(
+            Permissions.PresupuestosConsultarMiArea,
+            Permissions.PresupuestosConsultarTodos,
+            "presupuestos", "presupuestos_ver_todos", "presupuestos_historial", "presupuestos_administrar"))
+            return Forbid();
+
+        try
+        {
+            var resultado = await _presupuestosService.ObtenerEvidenciaContenidoAsync(
+                evidenciaId,
+                GetUserId(),
+                GetUserName(),
+                IsAdmin());
+
+            Response.RegisterForDispose(resultado);
+            Response.Headers["Cache-Control"] = "private, max-age=300";
+            return File(resultado.Stream, resultado.ContentType);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(403, new { message = ex.Message });
+        }
+    }
+
+    // DELETE: api/presupuestos/egresos/{movimientoId}/evidencias/{evidenciaId}
+    [HttpDelete("egresos/{movimientoId}/evidencias/{evidenciaId}")]
+    public async Task<IActionResult> EliminarEvidencia(int movimientoId, int evidenciaId)
+    {
+        if (await HasOnlyReadPermissionAsync())
+            return StatusCode(403, new { message = "Tu permiso es de solo consulta. No puedes eliminar evidencias." });
+
+        if (!await HasAnyPermissionAsync("presupuestos_egresos_editar", "presupuestos_administrar"))
+            return Forbid();
+
+        try
+        {
+            await _presupuestosService.EliminarEvidenciaAsync(
+                movimientoId,
+                evidenciaId,
+                GetUserId(),
+                GetUserName(),
+                IsAdmin());
+            return Ok(new { message = "Evidencia eliminada correctamente." });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(403, new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    // GET: api/presupuestos/evidencias/estado-migracion-r2
+    [HttpGet("evidencias/estado-migracion-r2")]
+    [Authorize(Roles = "Administrador")]
+    public async Task<IActionResult> GetEstadoMigracionR2()
+    {
+        var estado = await _presupuestosService.GetEstadoMigracionR2Async();
+        return Ok(estado);
+    }
+
+    // POST: api/presupuestos/evidencias/migrar-r2?batchSize=25
+    [HttpPost("evidencias/migrar-r2")]
+    [Authorize(Roles = "Administrador")]
+    public async Task<IActionResult> MigrarEvidenciasAR2([FromQuery] int batchSize = 25)
+    {
+        try
+        {
+            var reporte = await _presupuestosService.MigrarEvidenciasAR2Async(batchSize);
+            return Ok(reporte);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    // POST: api/presupuestos/evidencias/reintentar-eliminaciones-r2
+    [HttpPost("evidencias/reintentar-eliminaciones-r2")]
+    [Authorize(Roles = "Administrador")]
+    public async Task<IActionResult> ReintentarEliminacionesPendientesR2()
+    {
+        try
+        {
+            int eliminados = await _presupuestosService.ReintentarEliminacionesPendientesR2Async();
+            return Ok(new { eliminados });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
 }

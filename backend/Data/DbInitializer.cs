@@ -603,9 +603,24 @@ public static class DbInitializer
                 MovimientoPresupuestoId INTEGER NOT NULL REFERENCES MovimientosPresupuesto(Id) ON DELETE CASCADE,
                 NombreArchivo TEXT NOT NULL,
                 ContentType TEXT NOT NULL,
-                DatosBase64 TEXT NOT NULL,
+                DatosBase64 TEXT NULL,
+                ObjectKey TEXT NULL,
+                TamanoBytes INTEGER NULL,
+                Almacenamiento TEXT NOT NULL DEFAULT 'BASE64',
                 FechaSubida TEXT NOT NULL
             );",
+            @"CREATE INDEX IF NOT EXISTS IX_PresupuestoEvidencias_ObjectKey ON PresupuestoEvidencias(ObjectKey);",
+            @"CREATE TABLE IF NOT EXISTS PresupuestoEvidenciasPendientesR2 (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                EvidenciaIdOriginal INTEGER NOT NULL,
+                MovimientoPresupuestoId INTEGER NOT NULL,
+                ObjectKey TEXT NOT NULL,
+                UltimoError TEXT NULL,
+                Intentos INTEGER NOT NULL DEFAULT 1,
+                FechaRegistro TEXT NOT NULL,
+                FechaUltimoIntento TEXT NOT NULL
+            );",
+            @"CREATE INDEX IF NOT EXISTS IX_PresupuestoEvidenciasPendientesR2_ObjectKey ON PresupuestoEvidenciasPendientesR2(ObjectKey);",
             @"CREATE TABLE IF NOT EXISTS PresupuestoMovimientosHistorial (
                 Id INTEGER PRIMARY KEY AUTOINCREMENT,
                 MovimientoPresupuestoId INTEGER NOT NULL REFERENCES MovimientosPresupuesto(Id) ON DELETE CASCADE,
@@ -625,6 +640,9 @@ public static class DbInitializer
             {
                 await context.Database.ExecuteSqlRawAsync(sql);
             }
+            await AddColumnIfNotExistsAsync(context, "PresupuestoEvidencias", "ObjectKey", "TEXT NULL");
+            await AddColumnIfNotExistsAsync(context, "PresupuestoEvidencias", "TamanoBytes", "INTEGER NULL");
+            await AddColumnIfNotExistsAsync(context, "PresupuestoEvidencias", "Almacenamiento", "TEXT NOT NULL DEFAULT 'BASE64'");
         }
         catch { }
     }

@@ -20,7 +20,8 @@ public record PresupuestoEvidenciaDto(
     int Id,
     string NombreArchivo,
     string ContentType,
-    string DatosBase64,
+    long? TamanoBytes,
+    string Almacenamiento,
     DateTime FechaSubida
 );
 
@@ -28,6 +29,35 @@ public record PresupuestoEvidenciaInput(
     string NombreArchivo,
     string ContentType,
     string DatosBase64
+);
+
+public record EvidenciaMigracionErrorDto(
+    int EvidenciaId,
+    int MovimientoPresupuestoId,
+    string NombreArchivo,
+    string Error
+);
+
+public record EvidenciaMigracionReporteDto(
+    int TotalEncontradasBase64,
+    int ProcesadasEnLote,
+    int MigradasCorrectamente,
+    int FallidasEnLote,
+    int PendientesRestantes,
+    long EspacioAproximadoLiberableBytes,
+    double EspacioAproximadoLiberableMb,
+    List<EvidenciaMigracionErrorDto> Errores
+);
+
+public record EvidenciaMigracionEstadoDto(
+    int TotalEvidencias,
+    int AlmacenadasEnR2,
+    int PendientesDeMigrar,
+    int ConBase64AunPresente,
+    int EliminacionesPendientesR2,
+    long EspacioAproximadoLiberableBytes,
+    double EspacioAproximadoLiberableMb,
+    bool R2Configurado
 );
 
 public record PresupuestoMovimientoHistorialDto(

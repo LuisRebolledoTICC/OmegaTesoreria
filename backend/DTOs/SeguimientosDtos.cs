@@ -30,6 +30,7 @@ public record SeguimientoParticipanteDto(
     string? NombreExcel,
     int? UsuarioId,
     string? UsuarioNombre,
+    string? UsuarioUserName,
     int? AsignacionActividadDeudaId,
     string Origen,
     bool EsOmega,

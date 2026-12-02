@@ -17,6 +17,7 @@ public interface ISeguimientosService
     Task<SeguimientoResumenDto> UpdateSeguimientoAsync(int seguimientoId, UpdateSeguimientoRequest request, string currentUserName);
     Task<SincronizarSeguimientoResultDto> SincronizarExcelAsync(int seguimientoId, Stream? archivoStream, string currentUserName);
     Task<SeguimientoDetalleDto> RelacionarParticipanteOmegaAsync(int seguimientoId, RelacionarParticipanteOmegaRequest request, string currentUserName);
+    Task<SeguimientoDetalleDto> DesvincularParticipanteOmegaAsync(int seguimientoId, int participanteId, string currentUserName);
     Task<SeguimientoDetalleDto> RegistrarPagoAsync(int seguimientoId, int participanteId, RegistrarPagoSeguimientoRequest request, int currentUserId, string currentUserName, bool isAdmin);
     Task<SeguimientoDetalleDto> CambiarAsistenciaAsync(int seguimientoId, int participanteId, CambiarAsistenciaRequest request, int currentUserId, string currentUserName, bool isAdmin);
     Task<SeguimientoDetalleDto> CambiarAsistenciaLoteAsync(int seguimientoId, CambiarAsistenciaLoteRequest request, int currentUserId, string currentUserName, bool isAdmin);
@@ -181,6 +182,7 @@ public class SeguimientosService : ISeguimientosService
                 p.NombreExcel,
                 p.UsuarioId,
                 p.Usuario?.Nombre,
+                p.Usuario?.UserName,
                 p.AsignacionActividadDeudaId,
                 p.Origen,
                 esOmega,
@@ -638,47 +640,72 @@ public class SeguimientosService : ISeguimientosService
                     .ThenInclude(p => p.Usuario)
                 .Include(s => s.Participantes)
                     .ThenInclude(p => p.Pagos)
-                .FirstOrDefaultAsync(s => s.Id == seguimientoId)
+                .FirstOrDefaultAsync(s => s.Id == seguimientoId && !s.Eliminado)
                 ?? throw new KeyNotFoundException("Seguimiento no encontrado.");
 
             if (seg.Estado == "CERRADO")
                 throw new InvalidOperationException("El seguimiento está cerrado.");
 
-            var externo = seg.Participantes.FirstOrDefault(p => p.Id == request.ParticipanteExternoId)
-                ?? throw new KeyNotFoundException("Participante externo no encontrado en este seguimiento.");
+            var origen = seg.Participantes.FirstOrDefault(p => p.Id == request.ParticipanteExternoId)
+                ?? throw new KeyNotFoundException("Participante origen no encontrado en este seguimiento.");
             var omega = seg.Participantes.FirstOrDefault(p => p.Id == request.ParticipanteOmegaId)
                 ?? throw new KeyNotFoundException("Usuario Omega no encontrado en este seguimiento.");
 
-            if (externo.UsuarioId != null)
-                throw new InvalidOperationException("El participante origen ya está vinculado a una cuenta Omega.");
             if (omega.UsuarioId == null)
                 throw new InvalidOperationException("El registro destino debe ser un usuario Omega.");
+            if (omega.Origen == "OMEGA_VINCULADO" && !string.IsNullOrWhiteSpace(omega.NombreExcel))
+                throw new InvalidOperationException($"El usuario Omega '{omega.Usuario?.Nombre}' ya está relacionado con '{omega.NombreExcel}'.");
 
-            // Unificar en una sola persona conservando relación con Excel y cuenta Omega
-            omega.NombreExcel = externo.NombreExcel;
-            if (!string.IsNullOrWhiteSpace(externo.NombreNormalizado))
-                omega.NombreNormalizado = externo.NombreNormalizado;
-            omega.Origen = "OMEGA_VINCULADO";
-            omega.FechaVinculacion = DateTime.UtcNow;
-            omega.VinculadoPor = currentUserName;
+            var nombreExcel = origen.NombreExcel;
+            var nombreNorm = origen.NombreNormalizado;
 
-            if (omega.EstadoAsistencia == "PENDIENTE" && externo.EstadoAsistencia != "PENDIENTE")
+            if (origen.UsuarioId != null)
             {
-                omega.EstadoAsistencia = externo.EstadoAsistencia;
-                omega.FechaAsistencia = externo.FechaAsistencia;
-                omega.AsistenciaRegistradaPor = externo.AsistenciaRegistradaPor;
-            }
+                if (origen.Origen != "OMEGA_VINCULADO" || string.IsNullOrWhiteSpace(nombreExcel))
+                    throw new InvalidOperationException("El participante origen no tiene un registro de Excel vinculado para reasignar.");
 
-            // Reasignar historial de pagos del registro externo al unificado sin duplicar entradas a caja
-            var pagosExterno = await _context.SeguimientoRetiroPagos
-                .Where(pg => pg.ParticipanteId == externo.Id)
-                .ToListAsync();
-            foreach (var pg in pagosExterno)
+                // Reasignar únicamente la relación del Excel al nuevo usuario Omega sin tocar pagos, deudas ni asistencias
+                origen.Origen = "OMEGA";
+                origen.NombreExcel = null;
+                origen.NombreNormalizado = NormalizarNombre(origen.Usuario?.Nombre);
+                origen.FechaVinculacion = null;
+                origen.VinculadoPor = null;
+
+                omega.NombreExcel = nombreExcel;
+                if (!string.IsNullOrWhiteSpace(nombreNorm))
+                    omega.NombreNormalizado = nombreNorm;
+                omega.Origen = "OMEGA_VINCULADO";
+                omega.FechaVinculacion = DateTime.UtcNow;
+                omega.VinculadoPor = currentUserName;
+            }
+            else
             {
-                pg.ParticipanteId = omega.Id;
-            }
+                // Unificar externo en una sola persona conservando relación con Excel y cuenta Omega
+                omega.NombreExcel = nombreExcel;
+                if (!string.IsNullOrWhiteSpace(nombreNorm))
+                    omega.NombreNormalizado = nombreNorm;
+                omega.Origen = "OMEGA_VINCULADO";
+                omega.FechaVinculacion = DateTime.UtcNow;
+                omega.VinculadoPor = currentUserName;
 
-            _context.SeguimientoParticipantes.Remove(externo);
+                if (omega.EstadoAsistencia == "PENDIENTE" && origen.EstadoAsistencia != "PENDIENTE")
+                {
+                    omega.EstadoAsistencia = origen.EstadoAsistencia;
+                    omega.FechaAsistencia = origen.FechaAsistencia;
+                    omega.AsistenciaRegistradaPor = origen.AsistenciaRegistradaPor;
+                }
+
+                // Reasignar historial de pagos del registro externo al unificado sin duplicar entradas a caja
+                var pagosExterno = await _context.SeguimientoRetiroPagos
+                    .Where(pg => pg.ParticipanteId == origen.Id)
+                    .ToListAsync();
+                foreach (var pg in pagosExterno)
+                {
+                    pg.ParticipanteId = omega.Id;
+                }
+
+                _context.SeguimientoParticipantes.Remove(origen);
+            }
 
             var nombreOmega = omega.Usuario?.Nombre ?? $"Usuario #{omega.UsuarioId}";
             _context.SeguimientoRetiroHistorial.Add(new SeguimientoRetiroHistorial
@@ -686,7 +713,7 @@ public class SeguimientosService : ISeguimientosService
                 SeguimientoRetiroId = seg.Id,
                 ParticipanteId = omega.Id,
                 TipoEvento = "VINCULACION_OMEGA",
-                Descripcion = $"Se relacionó el registro de Excel '{externo.NombreExcel}' con el usuario Omega '{nombreOmega}'.",
+                Descripcion = $"Se relacionó el registro de Excel '{nombreExcel}' con el usuario Omega '{nombreOmega}'.",
                 UsuarioNombre = currentUserName,
                 FechaEvento = DateTime.UtcNow
             });
@@ -698,7 +725,82 @@ public class SeguimientosService : ISeguimientosService
                 Entidad = "SeguimientoParticipante",
                 EntidadId = omega.Id.ToString(),
                 FechaHora = DateTime.UtcNow,
-                Descripcion = $"En seguimiento '{seg.Nombre}', vinculó '{externo.NombreExcel}' con usuario Omega '{nombreOmega}'."
+                Descripcion = $"En seguimiento '{seg.Nombre}', vinculó '{nombreExcel}' con usuario Omega '{nombreOmega}'."
+            });
+
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+        }
+        catch
+        {
+            await tx.RollbackAsync();
+            throw;
+        }
+
+        return await GetSeguimientoDetalleAsync(seguimientoId);
+    }
+
+    public async Task<SeguimientoDetalleDto> DesvincularParticipanteOmegaAsync(
+        int seguimientoId,
+        int participanteId,
+        string currentUserName)
+    {
+        using var tx = await _context.Database.BeginTransactionAsync();
+        try
+        {
+            var seg = await _context.SeguimientosRetiro
+                .Include(s => s.Participantes)
+                    .ThenInclude(p => p.Usuario)
+                .FirstOrDefaultAsync(s => s.Id == seguimientoId && !s.Eliminado)
+                ?? throw new KeyNotFoundException("Seguimiento no encontrado.");
+
+            if (seg.Estado == "CERRADO")
+                throw new InvalidOperationException("El seguimiento está cerrado.");
+
+            var participante = seg.Participantes.FirstOrDefault(p => p.Id == participanteId)
+                ?? throw new KeyNotFoundException("Participante no encontrado en este seguimiento.");
+
+            if (participante.UsuarioId == null || participante.Origen != "OMEGA_VINCULADO" || string.IsNullOrWhiteSpace(participante.NombreExcel))
+                throw new InvalidOperationException("Este participante no tiene una relación manual con Excel para quitar.");
+
+            var nombreExcel = participante.NombreExcel;
+            var nombreOmega = participante.Usuario?.Nombre ?? $"Usuario #{participante.UsuarioId}";
+
+            // Restaurar el registro de Excel como externo sin alterar pagos, deudas, asistencias ni movimientos
+            seg.Participantes.Add(new SeguimientoParticipante
+            {
+                SeguimientoRetiroId = seg.Id,
+                NombreExcel = nombreExcel,
+                NombreNormalizado = NormalizarNombre(nombreExcel),
+                Origen = "EXCEL_EXTERNO",
+                EstadoAsistencia = "PENDIENTE",
+                FechaRegistro = DateTime.UtcNow
+            });
+
+            participante.Origen = "OMEGA";
+            participante.NombreExcel = null;
+            participante.NombreNormalizado = NormalizarNombre(participante.Usuario?.Nombre);
+            participante.FechaVinculacion = null;
+            participante.VinculadoPor = null;
+
+            _context.SeguimientoRetiroHistorial.Add(new SeguimientoRetiroHistorial
+            {
+                SeguimientoRetiroId = seg.Id,
+                ParticipanteId = participante.Id,
+                TipoEvento = "DESVINCULACION_OMEGA",
+                Descripcion = $"Se quitó la relación entre '{nombreExcel}' y el usuario Omega '{nombreOmega}' sin alterar pagos ni asistencias.",
+                UsuarioNombre = currentUserName,
+                FechaEvento = DateTime.UtcNow
+            });
+
+            _context.Auditoria.Add(new Auditoria
+            {
+                UsuarioNombre = currentUserName,
+                Accion = "DESVINCULAR_PARTICIPANTE_OMEGA",
+                Entidad = "SeguimientoParticipante",
+                EntidadId = participante.Id.ToString(),
+                FechaHora = DateTime.UtcNow,
+                Descripcion = $"En seguimiento '{seg.Nombre}', desvinculó '{nombreExcel}' de '{nombreOmega}'."
             });
 
             await _context.SaveChangesAsync();

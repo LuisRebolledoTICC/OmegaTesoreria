@@ -195,6 +195,26 @@ public class SeguimientosController : ControllerBase
         }
     }
 
+    // POST: api/seguimientos/{id}/participantes/{participanteId}/desvincular
+    [HttpPost("{id}/participantes/{participanteId}/desvincular")]
+    public async Task<IActionResult> Desvincular(int id, int participanteId)
+    {
+        if (!await HasAnyPermissionAsync(Permissions.SeguimientosVincular)) return Forbid();
+        try
+        {
+            var data = await _seguimientosService.DesvincularParticipanteOmegaAsync(id, participanteId, GetUserName());
+            return Ok(data);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
     // POST: api/seguimientos/{id}/participantes/{participanteId}/pagos
     [HttpPost("{id}/participantes/{participanteId}/pagos")]
     public async Task<IActionResult> RegistrarPago(int id, int participanteId, [FromBody] RegistrarPagoSeguimientoRequest request)

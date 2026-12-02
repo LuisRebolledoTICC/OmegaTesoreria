@@ -22,6 +22,7 @@ import { InventariosView } from './pages/InventariosView';
 import { PresupuestosView } from './pages/PresupuestosView';
 import { Caja, DashboardSummary } from './types';
 import { api } from './services/api';
+import { initGlobalModalAccessibility } from './utils/modalAccessibility';
 import { Lock, WifiOff, RefreshCw, Share, X, Download } from 'lucide-react';
 
 const ORDERED_TABS: ActiveTab[] = [
@@ -88,23 +89,9 @@ const MainLayout: React.FC = () => {
     }
   }, [user]);
 
-  // Bloquear scroll y barras de navegación del fondo cuando exista cualquier modal abierto
+  // Bloquear scroll, navegación por teclado (Tab/Shift+Tab) e interacción del fondo cuando exista cualquier modal abierto
   useEffect(() => {
-    const syncModalBodyLock = () => {
-      const hasOpenModal = document.querySelector(
-        '.fixed.inset-0.z-50, .fixed.inset-0.z-\\[60\\], .fixed.inset-0.z-\\[70\\]'
-      ) !== null;
-      document.body.classList.toggle('omega-modal-open', hasOpenModal || isMobileMenuOpen);
-    };
-
-    syncModalBodyLock();
-    const observer = new MutationObserver(syncModalBodyLock);
-    observer.observe(document.body, { childList: true, subtree: true });
-
-    return () => {
-      observer.disconnect();
-      document.body.classList.remove('omega-modal-open');
-    };
+    return initGlobalModalAccessibility(() => isMobileMenuOpen);
   }, [isMobileMenuOpen]);
 
   // Redirigir automáticamente al primer módulo permitido si no hay pestaña o si se pierde acceso
@@ -278,7 +265,7 @@ const MainLayout: React.FC = () => {
           </div>
         )}
 
-        <main className="flex-1 p-3 sm:p-5 md:p-6 pb-24 md:pb-6 overflow-y-auto w-full max-w-7xl mx-auto print:p-0 print:overflow-visible print:max-w-none">
+        <main className="flex-1 p-3 sm:p-5 md:p-6 pb-24 md:pb-6 overflow-y-auto overflow-x-hidden w-full max-w-7xl mx-auto print:p-0 print:overflow-visible print:max-w-none">
           {currentTab === 'inicio' && canAccessTab('inicio') && (
             <InicioView
               setActiveTab={(tab) => {

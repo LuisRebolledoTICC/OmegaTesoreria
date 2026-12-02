@@ -26,6 +26,14 @@ body {
   overscroll-behavior: contain;
 }
 
+/* Asegurar que todos los modales se adapten al alto de pantalla en móvil, tablet y teclado virtual */
+.fixed.inset-0 > form,
+.fixed.inset-0 > div {
+  max-height: calc(100dvh - 1.5rem);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 /* Bloquear scroll y eventos del fondo mientras haya un modal abierto */
 body.omega-modal-open {
   overflow: hidden !important;
@@ -41,9 +49,10 @@ body.omega-modal-open nav[aria-label="Navegación móvil"] {
   pointer-events: none !important;
 }
 
-/* Evitar zoom automático en iOS Safari al enfocar inputs/textareas menores a 16px */
+/* Evitar zoom automático en iOS Safari al enfocar inputs/selects/textareas menores a 16px */
 @media (max-width: 767px) {
   input:not([type="checkbox"]):not([type="radio"]),
+  select,
   textarea {
     font-size: 16px !important;
   }

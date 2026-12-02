@@ -748,6 +748,7 @@ export interface SeguimientoParticipante {
   nombreExcel?: string | null;
   usuarioId?: number | null;
   usuarioNombre?: string | null;
+  usuarioUserName?: string | null;
   asignacionActividadDeudaId?: number | null;
   origen: 'OMEGA' | 'EXCEL_EXTERNO' | 'OMEGA_VINCULADO';
   esOmega: boolean;

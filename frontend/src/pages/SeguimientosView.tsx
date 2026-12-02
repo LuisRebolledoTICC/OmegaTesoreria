@@ -78,9 +78,11 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
   const [syncFile, setSyncFile] = useState<File | null>(null);
   const [syncing, setSyncing] = useState(false);
 
-  // Modal Relacionar con Omega
+  // Modal Relacionar con Omega (tabla con búsqueda, selección única y paginación)
   const [linkTarget, setLinkTarget] = useState<SeguimientoParticipante | null>(null);
   const [linkOmegaId, setLinkOmegaId] = useState<number>(0);
+  const [omegaSearch, setOmegaSearch] = useState('');
+  const [omegaPage, setOmegaPage] = useState(1);
   const [linking, setLinking] = useState(false);
 
   // Modal Registrar Pago
@@ -248,14 +250,21 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
     }
   };
 
-  const handleOpenLinkModal = (ext: SeguimientoParticipante) => {
-    setLinkTarget(ext);
-    setLinkOmegaId(ext.posibleCoincidenciaParticipanteId || 0);
+  const handleOpenLinkModal = (p: SeguimientoParticipante) => {
+    setLinkTarget(p);
+    setOmegaSearch('');
+    setOmegaPage(1);
+    setLinkOmegaId(p.origen === 'OMEGA_VINCULADO' ? p.id : (p.posibleCoincidenciaParticipanteId || 0));
+    setError(null);
   };
 
   const handleConfirmLink = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!detalle || !linkTarget || !linkOmegaId) return;
+    if (linkTarget.origen === 'OMEGA_VINCULADO' && linkOmegaId === linkTarget.id) {
+      setLinkTarget(null);
+      return;
+    }
     setLinking(true);
     setError(null);
     try {
@@ -266,6 +275,23 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
       await loadSeguimientos();
     } catch (err: any) {
       setError(err.message || 'Error al relacionar participante.');
+    } finally {
+      setLinking(false);
+    }
+  };
+
+  const handleQuitarRelacion = async () => {
+    if (!detalle || !linkTarget || linkTarget.origen !== 'OMEGA_VINCULADO') return;
+    setLinking(true);
+    setError(null);
+    try {
+      const updated = await api.desvincularParticipanteOmega(detalle.resumen.id, linkTarget.id);
+      setDetalle(updated);
+      setLinkTarget(null);
+      showToast('Relación quitada sin modificar pagos, deudas ni asistencias.');
+      await loadSeguimientos();
+    } catch (err: any) {
+      setError(err.message || 'No se pudo quitar la relación.');
     } finally {
       setLinking(false);
     }
@@ -409,10 +435,36 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
     }
   };
 
+  const OMEGA_SELECTOR_PAGE_SIZE = 8;
+
   const omegaCandidatos = useMemo(() => {
     if (!detalle) return [];
-    return detalle.participantes.filter((p) => p.esOmega);
+    return [...detalle.participantes]
+      .filter((p) => p.esOmega)
+      .sort((a, b) => a.nombreCompleto.localeCompare(b.nombreCompleto, 'es', { sensitivity: 'base' }));
   }, [detalle]);
+
+  const omegaCandidatosFiltrados = useMemo(() => {
+    const term = omegaSearch.trim().toLowerCase();
+    if (!term) return omegaCandidatos;
+    return omegaCandidatos.filter(
+      (om) =>
+        om.nombreCompleto.toLowerCase().includes(term) ||
+        (om.usuarioUserName || '').toLowerCase().includes(term)
+    );
+  }, [omegaCandidatos, omegaSearch]);
+
+  const omegaTotalPages = Math.max(1, Math.ceil(omegaCandidatosFiltrados.length / OMEGA_SELECTOR_PAGE_SIZE));
+  const safeOmegaPage = Math.min(omegaPage, omegaTotalPages);
+  const omegaPaginados = useMemo(() => {
+    const start = (safeOmegaPage - 1) * OMEGA_SELECTOR_PAGE_SIZE;
+    return omegaCandidatosFiltrados.slice(start, start + OMEGA_SELECTOR_PAGE_SIZE);
+  }, [omegaCandidatosFiltrados, safeOmegaPage]);
+
+  const selectedOmegaUser = useMemo(
+    () => omegaCandidatos.find((om) => om.id === linkOmegaId) || null,
+    [omegaCandidatos, linkOmegaId]
+  );
 
   const participantesFiltrados = useMemo(() => {
     if (!detalle) return [];
@@ -899,14 +951,14 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
                                 <span>{p.esPosibleMarcaTemporal ? 'Corregir nombre' : 'Editar'}</span>
                               </button>
                             )}
-                            {!p.esOmega && canVincular && !isCerrado && (
+                            {(!p.esOmega || p.origen === 'OMEGA_VINCULADO') && canVincular && !isCerrado && (
                               <button
                                 type="button"
                                 onClick={() => handleOpenLinkModal(p)}
                                 className="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px] inline-flex items-center space-x-1"
                               >
                                 <Link2 className="w-3.5 h-3.5" />
-                                <span>Relacionar</span>
+                                <span>{p.origen === 'OMEGA_VINCULADO' ? 'Cambiar relación' : 'Relacionar'}</span>
                               </button>
                             )}
                             {canPagar && !isCerrado && p.saldoPendiente > 0 && p.estadoAsistencia !== 'NO_ASISTIO' && (
@@ -989,7 +1041,7 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
                         </div>
                       </div>
 
-                      {((!p.esOmega && (canVincular || canCrear || canSincronizar)) || (canPagar && p.saldoPendiente > 0 && p.estadoAsistencia !== 'NO_ASISTIO')) && !isCerrado && (
+                      {(((!p.esOmega || p.origen === 'OMEGA_VINCULADO') && canVincular) || (!p.esOmega && (canCrear || canSincronizar)) || (canPagar && p.saldoPendiente > 0 && p.estadoAsistencia !== 'NO_ASISTIO')) && !isCerrado && (
                         <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
                           {!p.esOmega && (canCrear || canSincronizar || canVincular) && (
                             <button
@@ -1001,14 +1053,14 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
                               <span>{p.esPosibleMarcaTemporal ? 'Corregir nombre' : 'Editar'}</span>
                             </button>
                           )}
-                          {!p.esOmega && canVincular && (
+                          {(!p.esOmega || p.origen === 'OMEGA_VINCULADO') && canVincular && (
                             <button
                               type="button"
                               onClick={() => handleOpenLinkModal(p)}
                               className="flex-1 py-2 px-3 rounded-xl bg-amber-100 text-amber-900 font-bold text-xs flex items-center justify-center space-x-1"
                             >
                               <Link2 className="w-3.5 h-3.5" />
-                              <span>Relacionar</span>
+                              <span>{p.origen === 'OMEGA_VINCULADO' ? 'Cambiar relación' : 'Relacionar'}</span>
                             </button>
                           )}
                           {canPagar && p.saldoPendiente > 0 && p.estadoAsistencia !== 'NO_ASISTIO' && (
@@ -1200,45 +1252,256 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
 
       {/* ==================== MODAL: RELACIONAR CON USUARIO OMEGA ==================== */}
       {linkTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <form onSubmit={handleConfirmLink} className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-bold text-slate-900 text-base flex items-center space-x-2">
-                <UserCheck className="w-4 h-4 text-amber-600" />
-                <span>Relacionar con Usuario Omega</span>
-              </h3>
-              <button type="button" onClick={() => setLinkTarget(null)} className="text-slate-400 hover:text-slate-700">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4">
+          <form
+            onSubmit={handleConfirmLink}
+            className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]"
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50 shrink-0">
+              <div>
+                <h3 className="font-bold text-slate-900 text-base flex items-center space-x-2">
+                  <UserCheck className="w-4 h-4 text-amber-600" />
+                  <span>
+                    {linkTarget.origen === 'OMEGA_VINCULADO'
+                      ? 'Administrar relación con Usuario Omega'
+                      : 'Relacionar con Usuario Omega'}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Registro Excel: <strong className="text-slate-800">{linkTarget.nombreExcel || linkTarget.nombreCompleto}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLinkTarget(null)}
+                aria-label="Cerrar selector"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="text-xs space-y-3">
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <p className="text-slate-500">Participante en Excel:</p>
-                <p className="font-bold text-slate-900 text-sm">{linkTarget.nombreCompleto}</p>
+
+            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
+              {linkTarget.origen === 'OMEGA_VINCULADO' && (
+                <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <div>
+                    <p className="text-indigo-700 font-semibold">Relación actual:</p>
+                    <p className="font-bold text-indigo-950">
+                      {linkTarget.usuarioNombre || linkTarget.nombreCompleto}
+                      {linkTarget.usuarioUserName ? ` (@${linkTarget.usuarioUserName})` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={linking}
+                    onClick={handleQuitarRelacion}
+                    className="px-3 py-1.5 rounded-lg bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 font-bold text-xs shrink-0 disabled:opacity-50"
+                  >
+                    Quitar relación
+                  </button>
+                </div>
+              )}
+
+              {/* Buscador + Selección actual */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={omegaSearch}
+                    onChange={(e) => {
+                      setOmegaSearch(e.target.value);
+                      setOmegaPage(1);
+                    }}
+                    placeholder="Buscar por nombre completo o usuario..."
+                    className="w-full pl-9 pr-8 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                  />
+                  {omegaSearch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOmegaSearch('');
+                        setOmegaPage(1);
+                      }}
+                      aria-label="Limpiar búsqueda"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs shrink-0">
+                  {selectedOmegaUser ? (
+                    <span className="font-bold text-amber-950">
+                      Seleccionado: {selectedOmegaUser.nombreCompleto}
+                    </span>
+                  ) : (
+                    <span className="text-amber-800 font-medium">Selecciona 1 usuario de la tabla</span>
+                  )}
+                </div>
               </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Usuario Omega correspondiente *</label>
-                <select
-                  required
-                  value={linkOmegaId}
-                  onChange={(e) => setLinkOmegaId(Number(e.target.value))}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"
-                >
-                  <option value={0}>Selecciona un usuario Omega...</option>
-                  {omegaCandidatos.map((om) => (
-                    <option key={om.id} value={om.id}>
-                      {om.nombreCompleto}{om.nombreExcel ? ` (ya vinculado: ${om.nombreExcel})` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
+
+              {/* Tabla de usuarios Omega (Desktop/Tablet) + Tarjetas (Móvil) */}
+              {omegaCandidatosFiltrados.length === 0 ? (
+                <div className="p-8 text-center bg-slate-50 rounded-xl border border-dashed border-slate-200 text-xs text-slate-500">
+                  No se encontraron usuarios Omega que coincidan con "{omegaSearch}".
+                </div>
+              ) : (
+                <>
+                  <div className="hidden sm:block overflow-x-auto rounded-xl border border-slate-200">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-100 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-600 font-bold">
+                          <th className="py-2.5 px-3 w-10">Sel.</th>
+                          <th className="py-2.5 px-3">Nombre completo</th>
+                          <th className="py-2.5 px-3">Usuario</th>
+                          <th className="py-2.5 px-3">Estado</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {omegaPaginados.map((om) => {
+                          const isSelected = linkOmegaId === om.id;
+                          const alreadyLinkedOther = om.origen === 'OMEGA_VINCULADO' && om.id !== linkTarget.id;
+                          return (
+                            <tr
+                              key={om.id}
+                              onClick={() => {
+                                if (!alreadyLinkedOther) setLinkOmegaId(om.id);
+                              }}
+                              className={`transition ${
+                                alreadyLinkedOther
+                                  ? 'opacity-55 bg-slate-50 cursor-not-allowed'
+                                  : isSelected
+                                  ? 'bg-amber-50 hover:bg-amber-100/70 cursor-pointer'
+                                  : 'hover:bg-slate-50 cursor-pointer'
+                              }`}
+                            >
+                              <td className="py-2.5 px-3">
+                                <input
+                                  type="radio"
+                                  name="usuarioOmegaSeleccionado"
+                                  checked={isSelected}
+                                  disabled={alreadyLinkedOther}
+                                  onChange={() => setLinkOmegaId(om.id)}
+                                  aria-label={`Seleccionar a ${om.nombreCompleto}`}
+                                  className="text-amber-600 focus:ring-amber-500 cursor-pointer"
+                                />
+                              </td>
+                              <td className="py-2.5 px-3 font-bold text-slate-900">{om.nombreCompleto}</td>
+                              <td className="py-2.5 px-3 text-slate-600">
+                                {om.usuarioUserName ? `@${om.usuarioUserName}` : '—'}
+                              </td>
+                              <td className="py-2.5 px-3">
+                                {alreadyLinkedOther ? (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">
+                                    Vinculado ({om.nombreExcel})
+                                  </span>
+                                ) : isSelected ? (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-200 text-amber-950">
+                                    Seleccionado
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700">
+                                    Disponible
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Tarjetas Móvil */}
+                  <div className="sm:hidden space-y-2">
+                    {omegaPaginados.map((om) => {
+                      const isSelected = linkOmegaId === om.id;
+                      const alreadyLinkedOther = om.origen === 'OMEGA_VINCULADO' && om.id !== linkTarget.id;
+                      return (
+                        <button
+                          key={om.id}
+                          type="button"
+                          disabled={alreadyLinkedOther}
+                          onClick={() => setLinkOmegaId(om.id)}
+                          className={`w-full text-left p-3 rounded-xl border transition flex items-center justify-between gap-2 ${
+                            alreadyLinkedOther
+                              ? 'opacity-55 bg-slate-50 border-slate-200'
+                              : isSelected
+                              ? 'bg-amber-50 border-amber-400 ring-1 ring-amber-400'
+                              : 'bg-white border-slate-200'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-900 text-xs truncate">{om.nombreCompleto}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {om.usuarioUserName ? `@${om.usuarioUserName}` : 'Usuario Omega'}
+                            </p>
+                          </div>
+                          {alreadyLinkedOther ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700 shrink-0">
+                              Vinculado
+                            </span>
+                          ) : isSelected ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 text-slate-950 shrink-0">
+                              Seleccionado
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Paginación */}
+                  {omegaTotalPages > 1 && (
+                    <div className="flex items-center justify-between pt-1 text-xs text-slate-600">
+                      <span>
+                        Mostrando {(safeOmegaPage - 1) * OMEGA_SELECTOR_PAGE_SIZE + 1}–
+                        {Math.min(safeOmegaPage * OMEGA_SELECTOR_PAGE_SIZE, omegaCandidatosFiltrados.length)} de{' '}
+                        {omegaCandidatosFiltrados.length}
+                      </span>
+                      <div className="flex items-center space-x-1.5">
+                        <button
+                          type="button"
+                          disabled={safeOmegaPage <= 1}
+                          onClick={() => setOmegaPage((p) => Math.max(1, p - 1))}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold"
+                        >
+                          Anterior
+                        </button>
+                        <span className="px-2 font-bold">
+                          {safeOmegaPage} / {omegaTotalPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safeOmegaPage >= omegaTotalPages}
+                          onClick={() => setOmegaPage((p) => Math.min(omegaTotalPages, p + 1))}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold"
+                        >
+                          Siguiente
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
-            <div className="flex justify-end space-x-2 pt-2 border-t border-slate-100">
-              <button type="button" onClick={() => setLinkTarget(null)} className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">
+
+            <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50 flex flex-wrap justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setLinkTarget(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-xl"
+              >
                 Cancelar
               </button>
-              <button type="submit" disabled={linking || !linkOmegaId} className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-xl disabled:opacity-50">
-                {linking ? 'Relacionando...' : 'Confirmar relación'}
+              <button
+                type="submit"
+                disabled={linking || !linkOmegaId || (linkTarget.origen === 'OMEGA_VINCULADO' && linkOmegaId === linkTarget.id)}
+                className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-xl disabled:opacity-50"
+              >
+                {linking ? 'Guardando...' : 'Confirmar selección'}
               </button>
             </div>
           </form>

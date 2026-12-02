@@ -163,14 +163,24 @@ public static class SeguimientosTests
             if (detDespues.Participantes.Any(p => p.Id == extJuan.Id))
                 throw new Exception("El registro externo redundante debió unificarse con el usuario Omega.");
             var unificado = detDespues.Participantes.First(p => p.Id == omJuan.Id);
-            if (unificado.Origen != "OMEGA_VINCULADO" || unificado.NombreExcel != "Juan Perez")
-                throw new Exception("No se conservó la relación con Excel.");
+            if (unificado.Origen != "OMEGA_VINCULADO" || unificado.NombreExcel != "Juan Perez" || unificado.UsuarioUserName != "juan")
+                throw new Exception("No se conservó la relación con Excel o UsuarioUserName.");
 
             // Resincronizar no debe volver a agregar a "Juan Perez"
             using var excel3 = BuildExcelStream(("Juan", "Perez", ""));
             var res3 = await seguimientosService.SincronizarExcelAsync(seguimientoId, excel3, admin.UserName);
             if (res3.AgregadosNuevos != 0)
                 throw new Exception("La sincronización volvió a duplicar al participante ya vinculado.");
+
+            // Desvincular y volver a vincular sin alterar saldos ni duplicar
+            var desvinculado = await seguimientosService.DesvincularParticipanteOmegaAsync(seguimientoId, omJuan.Id, admin.UserName);
+            var extReaparecido = desvinculado.Participantes.First(p => !p.EsOmega && p.NombreExcel == "Juan Perez");
+            var revinculado = await seguimientosService.RelacionarParticipanteOmegaAsync(
+                seguimientoId,
+                new RelacionarParticipanteOmegaRequest(extReaparecido.Id, omJuan.Id),
+                admin.UserName);
+            if (revinculado.Participantes.First(p => p.Id == omJuan.Id).Origen != "OMEGA_VINCULADO")
+                throw new Exception("No se pudo revincular tras quitar relación.");
         });
 
         await AssertAsync("4. Pago Omega aplica a Deudas y genera una sola entrada a caja (con idempotencia)", async () =>

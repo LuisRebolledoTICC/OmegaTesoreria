@@ -1274,6 +1274,17 @@ export const api = {
     return handleResponse<SeguimientoDetalle>(res);
   },
 
+  async desvincularParticipanteOmega(
+    seguimientoId: number,
+    participanteId: number
+  ): Promise<SeguimientoDetalle> {
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos/${seguimientoId}/participantes/${participanteId}/desvincular`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    return handleResponse<SeguimientoDetalle>(res);
+  },
+
   async registrarPagoSeguimiento(
     seguimientoId: number,
     participanteId: number,

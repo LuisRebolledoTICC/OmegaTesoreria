@@ -946,7 +946,7 @@ export const ConteoEfectivoView: React.FC<ConteoEfectivoViewProps> = ({
         </div>
 
         {/* Right Col: Live Summary, Comparison & Action (Section 3.4 & 3.5) */}
-        <div className="space-y-6 lg:sticky lg:top-6 lg:self-start lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto">
+        <div className="space-y-6">
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
             <h3 className="font-bold text-slate-900 text-base pb-3 border-b border-slate-100 flex items-center justify-between">
               <span>Resumen del Conteo</span>

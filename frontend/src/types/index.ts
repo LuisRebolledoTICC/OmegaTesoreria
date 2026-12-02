@@ -734,6 +734,8 @@ export interface SeguimientoResumen {
   totalParticipantes: number;
   participantesOmega: number;
   participantesExternos: number;
+  cantidadPagosSeguimiento: number;
+  montoPagosSeguimiento: number;
   totalPagosRegistrados: number;
   totalPendientePago: number;
   asistentes: number;
@@ -812,4 +814,12 @@ export interface ActividadDeudaSelectorItem {
   importe: number;
   fechaActividad: string;
   descripcion?: string | null;
+}
+
+export interface UsuarioOmegaDisponible {
+  usuarioId: number;
+  nombreCompleto: string;
+  userName: string;
+  rol: string;
+  yaEnSeguimiento: boolean;
 }

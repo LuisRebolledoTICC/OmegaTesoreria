@@ -24,6 +24,8 @@ public interface ISeguimientosService
     Task<SeguimientoDetalleDto> CerrarSeguimientoAsync(int seguimientoId, string currentUserName);
     Task<SeguimientoDetalleDto> ReabrirSeguimientoAsync(int seguimientoId, string currentUserName);
     Task<SeguimientoDetalleDto> CorregirNombreParticipanteAsync(int seguimientoId, int participanteId, CorregirNombreParticipanteRequest request, string currentUserName);
+    Task<List<UsuarioOmegaDisponibleDto>> GetUsuariosOmegaDisponiblesAsync(int seguimientoId);
+    Task<SeguimientoDetalleDto> AgregarParticipanteManualAsync(int seguimientoId, AgregarParticipanteManualRequest request, string currentUserName);
     Task EliminarSeguimientoAsync(int seguimientoId, string currentUserName);
 }
 
@@ -205,6 +207,8 @@ public class SeguimientosService : ISeguimientosService
             .ThenBy(p => p.Id)
             .ToList();
 
+        var pagosConfirmadosSeg = seg.Pagos.Where(pg => pg.Estado == "CONFIRMADO").ToList();
+
         var resumen = new SeguimientoResumenDto(
             seg.Id,
             seg.Nombre,
@@ -221,6 +225,8 @@ public class SeguimientosService : ISeguimientosService
             participantes.Count,
             participantes.Count(p => p.UsuarioId != null),
             participantes.Count(p => p.UsuarioId == null),
+            pagosConfirmadosSeg.Count,
+            pagosConfirmadosSeg.Sum(pg => pg.Importe),
             totalPagosRegistrados,
             totalPendientePago,
             participantes.Count(p => p.EstadoAsistencia == "ASISTIO"),
@@ -303,6 +309,7 @@ public class SeguimientosService : ISeguimientosService
                     .ThenInclude(a => a.Ajustes)
             .Include(s => s.Participantes)
                 .ThenInclude(p => p.Pagos)
+            .Include(s => s.Pagos)
             .OrderByDescending(s => s.FechaCreacion)
             .ToListAsync();
 
@@ -1262,28 +1269,311 @@ public class SeguimientosService : ISeguimientosService
         return await GetSeguimientoDetalleAsync(seguimientoId);
     }
 
-    public async Task EliminarSeguimientoAsync(int seguimientoId, string currentUserName)
+    public async Task<List<UsuarioOmegaDisponibleDto>> GetUsuariosOmegaDisponiblesAsync(int seguimientoId)
     {
         var seg = await _context.SeguimientosRetiro
-            .Include(s => s.Pagos)
+            .AsNoTracking()
+            .Include(s => s.Participantes)
             .FirstOrDefaultAsync(s => s.Id == seguimientoId && !s.Eliminado)
-            ?? throw new KeyNotFoundException("Seguimiento de retiro no encontrado.");
+            ?? throw new KeyNotFoundException("Seguimiento no encontrado.");
 
-        // Eliminación lógica para conservar íntegramente trazabilidad financiera, movimientos en Cajas y Deudas
-        seg.Eliminado = true;
-        seg.EliminadoPor = currentUserName;
-        seg.FechaEliminacion = DateTime.UtcNow;
+        var idsEnSeguimiento = seg.Participantes
+            .Where(p => p.UsuarioId != null)
+            .Select(p => p.UsuarioId!.Value)
+            .ToHashSet();
+
+        var usuarios = await _context.Users
+            .AsNoTracking()
+            .Where(u => u.Activo)
+            .ToListAsync();
+
+        var comparer = StringComparer.Create(CultureInfo.GetCultureInfo("es-MX"), CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace);
+        return usuarios
+            .OrderBy(u => u.Nombre, comparer)
+            .ThenBy(u => u.UserName, comparer)
+            .Select(u => new UsuarioOmegaDisponibleDto(
+                u.Id,
+                u.Nombre,
+                u.UserName,
+                u.Rol,
+                idsEnSeguimiento.Contains(u.Id)
+            ))
+            .ToList();
+    }
+
+    public async Task<SeguimientoDetalleDto> AgregarParticipanteManualAsync(
+        int seguimientoId,
+        AgregarParticipanteManualRequest request,
+        string currentUserName)
+    {
+        var tipo = (request.Tipo ?? string.Empty).Trim().ToUpperInvariant();
+        if (tipo != "OMEGA" && tipo != "EXTERNO")
+            throw new InvalidOperationException("El tipo de participante debe ser OMEGA o EXTERNO.");
+
+        var seg = await _context.SeguimientosRetiro
+            .Include(s => s.ActividadDeuda)
+            .Include(s => s.Participantes)
+                .ThenInclude(p => p.Usuario)
+            .FirstOrDefaultAsync(s => s.Id == seguimientoId && !s.Eliminado)
+            ?? throw new KeyNotFoundException("Seguimiento no encontrado.");
+
+        if (seg.Estado == "CERRADO")
+            throw new InvalidOperationException("El seguimiento está cerrado y no admite nuevos participantes.");
+
+        if (tipo == "OMEGA")
+        {
+            if (!request.UsuarioId.HasValue || request.UsuarioId.Value <= 0)
+                throw new InvalidOperationException("Debes seleccionar un usuario Omega.");
+
+            if (seg.Participantes.Any(p => p.UsuarioId == request.UsuarioId.Value))
+                throw new InvalidOperationException("Este usuario Omega ya se encuentra registrado en este seguimiento.");
+
+            var usuario = await _context.Users
+                .FirstOrDefaultAsync(u => u.Id == request.UsuarioId.Value && u.Activo)
+                ?? throw new KeyNotFoundException("El usuario Omega seleccionado no existe o está inactivo.");
+
+            // Usar asignación existente en Deudas (sin crear segunda deuda)
+            var asignacion = await _context.AsignacionesActividadDeuda
+                .FirstOrDefaultAsync(a => a.ActividadDeudaId == seg.ActividadDeudaId && a.UsuarioId == usuario.Id);
+
+            if (asignacion == null)
+            {
+                await _deudasService.AsignarUsuariosFaltantesAsync(seg.ActividadDeudaId, currentUserName);
+                asignacion = await _context.AsignacionesActividadDeuda
+                    .FirstOrDefaultAsync(a => a.ActividadDeudaId == seg.ActividadDeudaId && a.UsuarioId == usuario.Id);
+
+                if (asignacion == null)
+                {
+                    asignacion = new AsignacionActividadDeuda
+                    {
+                        ActividadDeudaId = seg.ActividadDeudaId,
+                        UsuarioId = usuario.Id,
+                        Estado = "PENDIENTE",
+                        FechaAsignacion = DateTime.UtcNow,
+                        UltimaActualizacion = DateTime.UtcNow,
+                        ActualizadoPor = currentUserName
+                    };
+                    _context.AsignacionesActividadDeuda.Add(asignacion);
+                    await _context.SaveChangesAsync();
+                }
+            }
+
+            var nuevo = new SeguimientoParticipante
+            {
+                SeguimientoRetiroId = seg.Id,
+                UsuarioId = usuario.Id,
+                AsignacionActividadDeudaId = asignacion.Id,
+                NombreNormalizado = NormalizarNombre(usuario.Nombre),
+                Origen = "OMEGA",
+                EstadoAsistencia = asignacion.Estado == "NO_ASISTIO" ? "NO_ASISTIO" : "PENDIENTE",
+                FechaRegistro = DateTime.UtcNow
+            };
+            _context.SeguimientoParticipantes.Add(nuevo);
+
+            _context.SeguimientoRetiroHistorial.Add(new SeguimientoRetiroHistorial
+            {
+                SeguimientoRetiroId = seg.Id,
+                TipoEvento = "ALTA_MANUAL",
+                Descripcion = $"Se agregó manualmente al usuario Omega '{usuario.Nombre}' al seguimiento.",
+                UsuarioNombre = currentUserName,
+                FechaEvento = DateTime.UtcNow
+            });
+
+            _context.Auditoria.Add(new Auditoria
+            {
+                UsuarioNombre = currentUserName,
+                Accion = "AGREGAR_PARTICIPANTE_SEGUIMIENTO",
+                Entidad = "SeguimientoParticipante",
+                EntidadId = seg.Id.ToString(),
+                FechaHora = DateTime.UtcNow,
+                Descripcion = $"Agregó manualmente usuario Omega '{usuario.Nombre}' al seguimiento '{seg.Nombre}'."
+            });
+
+            await _context.SaveChangesAsync();
+            return await GetSeguimientoDetalleAsync(seguimientoId);
+        }
+
+        // EXTERNO: solo dentro del seguimiento, sin crear deuda en Deudas
+        if (string.IsNullOrWhiteSpace(request.NombreCompleto))
+            throw new InvalidOperationException("El nombre completo del participante es obligatorio.");
+
+        var nombreLimpio = Regex.Replace(request.NombreCompleto.Trim(), @"\s+", " ");
+        if (EsMarcaTemporalOEncabezado(nombreLimpio))
+            throw new InvalidOperationException("Ingresa un nombre completo válido.");
+
+        var norm = NormalizarNombre(nombreLimpio);
+        bool yaExiste = seg.Participantes.Any(p =>
+            NormalizarNombre(p.NombreExcel) == norm ||
+            (p.Usuario != null && NormalizarNombre(p.Usuario.Nombre) == norm));
+
+        if (yaExiste)
+            throw new InvalidOperationException($"Ya existe un participante llamado '{nombreLimpio}' en este seguimiento.");
+
+        var externo = new SeguimientoParticipante
+        {
+            SeguimientoRetiroId = seg.Id,
+            NombreExcel = nombreLimpio,
+            NombreNormalizado = norm,
+            Origen = "EXCEL_EXTERNO",
+            EstadoAsistencia = "PENDIENTE",
+            FechaRegistro = DateTime.UtcNow
+        };
+        _context.SeguimientoParticipantes.Add(externo);
+
+        _context.SeguimientoRetiroHistorial.Add(new SeguimientoRetiroHistorial
+        {
+            SeguimientoRetiroId = seg.Id,
+            TipoEvento = "ALTA_MANUAL",
+            Descripcion = $"Se agregó manualmente al participante externo '{nombreLimpio}'.",
+            UsuarioNombre = currentUserName,
+            FechaEvento = DateTime.UtcNow
+        });
 
         _context.Auditoria.Add(new Auditoria
         {
             UsuarioNombre = currentUserName,
-            Accion = "ELIMINAR_SEGUIMIENTO_RETIRO",
-            Entidad = "SeguimientoRetiro",
+            Accion = "AGREGAR_PARTICIPANTE_SEGUIMIENTO",
+            Entidad = "SeguimientoParticipante",
             EntidadId = seg.Id.ToString(),
             FechaHora = DateTime.UtcNow,
-            Descripcion = $"Eliminó lógicamente el seguimiento '{seg.Nombre}' (pagos conservados: {seg.Pagos.Count}, sin alterar Deudas ni Cajas)."
+            Descripcion = $"Agregó manualmente participante externo '{nombreLimpio}' al seguimiento '{seg.Nombre}'."
         });
 
         await _context.SaveChangesAsync();
+        return await GetSeguimientoDetalleAsync(seguimientoId);
+    }
+
+    public async Task EliminarSeguimientoAsync(int seguimientoId, string currentUserName)
+    {
+        using var tx = await _context.Database.BeginTransactionAsync();
+        try
+        {
+            var seg = await _context.SeguimientosRetiro
+                .Include(s => s.Pagos)
+                .Include(s => s.Participantes)
+                .Include(s => s.Historial)
+                .FirstOrDefaultAsync(s => s.Id == seguimientoId && !s.Eliminado)
+                ?? throw new KeyNotFoundException("Seguimiento de retiro no encontrado.");
+
+            var pagosConfirmados = seg.Pagos.Where(pg => pg.Estado == "CONFIRMADO").ToList();
+            int cantidadPagosRevertidos = 0;
+            decimal montoTotalRevertido = 0m;
+
+            foreach (var pg in pagosConfirmados)
+            {
+                if (pg.EsExterno || pg.HistorialPagoDeudaId == null)
+                {
+                    // Pago externo: revertir saldo de caja y eliminar entrada de caja generada por este seguimiento
+                    var caja = await _context.Cajas.FirstOrDefaultAsync(c => c.Id == pg.CajaId);
+                    if (caja != null)
+                    {
+                        caja.SaldoActual -= pg.Importe;
+                    }
+
+                    var op = await _context.Operaciones.FirstOrDefaultAsync(o => o.Id == pg.OperacionTesoreriaId);
+                    if (op != null && op.Estado == "CONFIRMADA" && op.CajaDestinoId == pg.CajaId)
+                    {
+                        _context.Operaciones.Remove(op);
+                    }
+
+                    cantidadPagosRevertidos++;
+                    montoTotalRevertido += pg.Importe;
+                }
+                else
+                {
+                    // Pago Omega aplicado desde este retiro: eliminar ese abono de Deudas, ajustar caja y restaurar saldo pendiente
+                    var abono = await _context.HistorialPagosDeuda
+                        .Include(h => h.Asignacion!)
+                            .ThenInclude(a => a.ActividadDeuda)
+                        .Include(h => h.Asignacion!)
+                            .ThenInclude(a => a.HistorialPagos)
+                        .Include(h => h.Asignacion!)
+                            .ThenInclude(a => a.Ajustes)
+                        .FirstOrDefaultAsync(h => h.Id == pg.HistorialPagoDeudaId.Value);
+
+                    if (abono != null && abono.Estado == "CONFIRMADO")
+                    {
+                        var caja = await _context.Cajas.FirstOrDefaultAsync(c => c.Id == abono.CajaId);
+                        if (caja != null)
+                        {
+                            caja.SaldoActual -= abono.Importe;
+                        }
+
+                        var op = await _context.Operaciones.FirstOrDefaultAsync(o => o.Id == abono.OperacionTesoreriaId);
+                        if (op != null && op.Estado == "CONFIRMADA" && op.CajaDestinoId == abono.CajaId)
+                        {
+                            _context.Operaciones.Remove(op);
+                        }
+
+                        var asig = abono.Asignacion;
+                        _context.HistorialPagosDeuda.Remove(abono);
+
+                        if (asig != null)
+                        {
+                            decimal importeOriginal = asig.ActividadDeuda?.Importe ?? 0m;
+                            var abonosRestantes = (asig.HistorialPagos ?? Enumerable.Empty<HistorialPagoDeuda>())
+                                .Where(h => h.Id != abono.Id && h.Estado == "CONFIRMADO")
+                                .OrderByDescending(h => h.FechaPago)
+                                .ThenByDescending(h => h.Id)
+                                .ToList();
+
+                            decimal totalAbonadoRestante = abonosRestantes.Sum(h => h.Importe);
+                            decimal totalAjustes = (asig.Ajustes ?? Enumerable.Empty<AjusteDeuda>())
+                                .Where(a => a.Estado == "CONFIRMADO")
+                                .Sum(a => a.Importe);
+
+                            if (asig.Estado != "NO_ASISTIO")
+                            {
+                                bool liquidado = importeOriginal > 0 && (totalAbonadoRestante + totalAjustes) >= importeOriginal;
+                                asig.Estado = liquidado ? "PAGADO" : "PENDIENTE";
+                            }
+
+                            var ultimoRestante = abonosRestantes.FirstOrDefault();
+                            asig.FormaPago = ultimoRestante?.FormaPago;
+                            asig.CajaId = ultimoRestante?.CajaId;
+                            asig.OperacionTesoreriaId = ultimoRestante?.OperacionTesoreriaId;
+                            asig.FechaPago = ultimoRestante?.FechaPago;
+                            asig.RegistradoPagoPor = ultimoRestante?.RegistradoPor;
+                            asig.UltimaActualizacion = DateTime.UtcNow;
+                            asig.ActualizadoPor = currentUserName;
+                        }
+
+                        cantidadPagosRevertidos++;
+                        montoTotalRevertido += abono.Importe;
+                    }
+                }
+            }
+
+            // Eliminar registros de pagos, participantes e historial propios de este seguimiento
+            if (seg.Pagos.Count > 0)
+                _context.SeguimientoRetiroPagos.RemoveRange(seg.Pagos);
+            if (seg.Participantes.Count > 0)
+                _context.SeguimientoParticipantes.RemoveRange(seg.Participantes);
+            if (seg.Historial.Count > 0)
+                _context.SeguimientoRetiroHistorial.RemoveRange(seg.Historial);
+
+            // Marcar seguimiento como eliminado lógicamente (evita dobles reversiones y conserva auditoría)
+            seg.Eliminado = true;
+            seg.EliminadoPor = currentUserName;
+            seg.FechaEliminacion = DateTime.UtcNow;
+
+            _context.Auditoria.Add(new Auditoria
+            {
+                UsuarioNombre = currentUserName,
+                Accion = "ELIMINAR_SEGUIMIENTO_RETIRO",
+                Entidad = "SeguimientoRetiro",
+                EntidadId = seg.Id.ToString(),
+                FechaHora = DateTime.UtcNow,
+                Descripcion = $"Eliminó retiro '{seg.Nombre}' revirtiendo {cantidadPagosRevertidos} pago(s) por ${montoTotalRevertido:N2} MXN. La actividad de Deudas y los usuarios Omega permanecen intactos."
+            });
+
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+        }
+        catch
+        {
+            await tx.RollbackAsync();
+            throw;
+        }
     }
 }

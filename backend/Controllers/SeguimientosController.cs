@@ -335,16 +335,53 @@ public class SeguimientosController : ControllerBase
         }
     }
 
+    // GET: api/seguimientos/{id}/usuarios-omega-disponibles
+    [HttpGet("{id}/usuarios-omega-disponibles")]
+    public async Task<IActionResult> GetUsuariosOmegaDisponibles(int id)
+    {
+        if (!await CanViewAsync()) return Forbid();
+        try
+        {
+            var data = await _seguimientosService.GetUsuariosOmegaDisponiblesAsync(id);
+            return Ok(data);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+    }
+
+    // POST: api/seguimientos/{id}/participantes
+    [HttpPost("{id}/participantes")]
+    public async Task<IActionResult> AgregarParticipanteManual(int id, [FromBody] AgregarParticipanteManualRequest request)
+    {
+        if (!await HasAnyPermissionAsync(Permissions.SeguimientosCrear, Permissions.SeguimientosSincronizar, Permissions.SeguimientosVincular))
+            return Forbid();
+        try
+        {
+            var data = await _seguimientosService.AgregarParticipanteManualAsync(id, request, GetUserName());
+            return Ok(data);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
     // DELETE: api/seguimientos/{id}
     [HttpDelete("{id}")]
     public async Task<IActionResult> Delete(int id)
     {
-        if (!await HasAnyPermissionAsync(Permissions.SeguimientosEliminar, Permissions.SeguimientosCrear))
+        if (!await HasAnyPermissionAsync(Permissions.SeguimientosEliminar))
             return Forbid();
         try
         {
             await _seguimientosService.EliminarSeguimientoAsync(id, GetUserName());
-            return Ok(new { message = "Retiro eliminado correctamente. Los movimientos en Cajas y Deudas permanecen intactos." });
+            return Ok(new { message = "Retiro eliminado y pagos asociados revertidos correctamente." });
         }
         catch (KeyNotFoundException ex)
         {

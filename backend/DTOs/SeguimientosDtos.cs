@@ -16,6 +16,8 @@ public record SeguimientoResumenDto(
     int TotalParticipantes,
     int ParticipantesOmega,
     int ParticipantesExternos,
+    int CantidadPagosSeguimiento,
+    decimal MontoPagosSeguimiento,
     decimal TotalPagosRegistrados,
     decimal TotalPendientePago,
     int Asistentes,
@@ -92,6 +94,20 @@ public record UpdateSeguimientoRequest(
 
 public record CorregirNombreParticipanteRequest(
     string NombreCompleto
+);
+
+public record UsuarioOmegaDisponibleDto(
+    int UsuarioId,
+    string NombreCompleto,
+    string UserName,
+    string Rol,
+    bool YaEnSeguimiento
+);
+
+public record AgregarParticipanteManualRequest(
+    string Tipo, // OMEGA | EXTERNO
+    string? NombreCompleto,
+    int? UsuarioId
 );
 
 public record SincronizarSeguimientoResultDto(

@@ -18,7 +18,7 @@ import {
   History,
   X,
   UserCheck,
-  ListChecks,
+  UserPlus,
   Upload,
   Trash2,
   Pencil
@@ -28,7 +28,8 @@ import {
   Caja,
   SeguimientoDetalle,
   SeguimientoParticipante,
-  SeguimientoResumen
+  SeguimientoResumen,
+  UsuarioOmegaDisponible
 } from '../types';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -47,7 +48,7 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
   const canPagar = isAdmin || canAccessModule('seguimientos_pagos_registrar');
   const canAsistencia = isAdmin || canAccessModule('seguimientos_asistencia_editar');
   const canCerrar = isAdmin || canAccessModule('seguimientos_cerrar');
-  const canEliminar = isAdmin || canAccessModule('seguimientos_eliminar') || canCrear;
+  const canEliminar = isAdmin || canAccessModule('seguimientos_eliminar');
 
   const [seguimientos, setSeguimientos] = useState<SeguimientoResumen[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -62,7 +63,6 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
   const [search, setSearch] = useState('');
   const [filterTipo, setFilterTipo] = useState<'TODOS' | 'OMEGA' | 'EXTERNO' | 'COINCIDENCIAS'>('TODOS');
   const [filterEstado, setFilterEstado] = useState<'TODOS' | 'PENDIENTE_PAGO' | 'PENDIENTE_ASIST' | 'ASISTIO' | 'NO_ASISTIO'>('TODOS');
-  const [pasarListaRapida, setPasarListaRapida] = useState(false);
 
   // Modal Crear / Editar seguimiento
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -102,6 +102,16 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
   const [editNameTarget, setEditNameTarget] = useState<SeguimientoParticipante | null>(null);
   const [editNameValue, setEditNameValue] = useState('');
   const [savingName, setSavingName] = useState(false);
+
+  // Modal Agregar Participante Manual
+  const [showAddPartModal, setShowAddPartModal] = useState(false);
+  const [addPartTipo, setAddPartTipo] = useState<'EXTERNO' | 'OMEGA'>('EXTERNO');
+  const [addPartNombre, setAddPartNombre] = useState('');
+  const [addPartUsuarios, setAddPartUsuarios] = useState<UsuarioOmegaDisponible[]>([]);
+  const [addPartSearch, setAddPartSearch] = useState('');
+  const [addPartPage, setAddPartPage] = useState(1);
+  const [addPartUsuarioId, setAddPartUsuarioId] = useState<number>(0);
+  const [addingPart, setAddingPart] = useState(false);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -393,12 +403,13 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
     setError(null);
     try {
       await api.eliminarSeguimiento(deleteTarget.id);
-      showToast(`Retiro "${deleteTarget.nombre}" eliminado. Deudas y Cajas permanecen intactos.`);
+      showToast(`Retiro "${deleteTarget.nombre}" eliminado y pagos asociados revertidos.`);
       if (selectedId === deleteTarget.id) {
         setSelectedId(null);
         setDetalle(null);
       }
       setDeleteTarget(null);
+      onBalanceChanged();
       await loadSeguimientos();
     } catch (err: any) {
       setError(err.message || 'No se pudo eliminar el retiro.');
@@ -434,6 +445,60 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
       setSavingName(false);
     }
   };
+
+  const handleOpenAddParticipant = async () => {
+    if (!detalle) return;
+    setAddPartTipo('EXTERNO');
+    setAddPartNombre('');
+    setAddPartSearch('');
+    setAddPartPage(1);
+    setAddPartUsuarioId(0);
+    setError(null);
+    setShowAddPartModal(true);
+    try {
+      const lista = await api.getUsuariosOmegaDisponibles(detalle.resumen.id);
+      setAddPartUsuarios(lista);
+    } catch (err: any) {
+      setError(err.message || 'No se pudieron cargar los usuarios Omega.');
+    }
+  };
+
+  const handleConfirmAddParticipant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detalle) return;
+    setAddingPart(true);
+    setError(null);
+    try {
+      const updated = await api.agregarParticipanteManual(detalle.resumen.id, {
+        tipo: addPartTipo,
+        nombreCompleto: addPartTipo === 'EXTERNO' ? addPartNombre.trim() : undefined,
+        usuarioId: addPartTipo === 'OMEGA' ? addPartUsuarioId : undefined,
+      });
+      setDetalle(updated);
+      setShowAddPartModal(false);
+      showToast('Participante agregado correctamente al seguimiento.');
+      await loadSeguimientos();
+    } catch (err: any) {
+      setError(err.message || 'No se pudo agregar al participante.');
+    } finally {
+      setAddingPart(false);
+    }
+  };
+
+  const addPartFiltrados = useMemo(() => {
+    const term = addPartSearch.trim().toLowerCase();
+    if (!term) return addPartUsuarios;
+    return addPartUsuarios.filter(
+      (u) => u.nombreCompleto.toLowerCase().includes(term) || u.userName.toLowerCase().includes(term)
+    );
+  }, [addPartUsuarios, addPartSearch]);
+
+  const addPartTotalPages = Math.max(1, Math.ceil(addPartFiltrados.length / 8));
+  const safeAddPartPage = Math.min(addPartPage, addPartTotalPages);
+  const addPartPaginados = useMemo(() => {
+    const start = (safeAddPartPage - 1) * 8;
+    return addPartFiltrados.slice(start, start + 8);
+  }, [addPartFiltrados, safeAddPartPage]);
 
   const OMEGA_SELECTOR_PAGE_SIZE = 8;
 
@@ -696,18 +761,14 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
                       <span>Actualizar</span>
                     </button>
                   )}
-                  {canAsistencia && detalle.resumen.estado === 'ABIERTO' && (
+                  {(canCrear || canSincronizar || canVincular) && detalle.resumen.estado === 'ABIERTO' && (
                     <button
                       type="button"
-                      onClick={() => setPasarListaRapida((prev) => !prev)}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center space-x-1.5 border transition ${
-                        pasarListaRapida
-                          ? 'bg-amber-500 text-slate-950 border-amber-500'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                      }`}
+                      onClick={handleOpenAddParticipant}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center space-x-1.5 shadow-xs"
                     >
-                      <ListChecks className="w-3.5 h-3.5" />
-                      <span>{pasarListaRapida ? 'Pase de Lista Activo' : 'Pasar Lista Rápida'}</span>
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>Agregar participante</span>
                     </button>
                   )}
                   {canCerrar && detalle.resumen.estado === 'ABIERTO' && (
@@ -1658,14 +1719,24 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="text-xs text-slate-700 space-y-2.5">
+            <div className="text-xs text-slate-700 space-y-3">
               <p>
                 ¿Estás seguro de que deseas eliminar el seguimiento del retiro{' '}
                 <strong className="text-slate-900">"{deleteTarget.nombre}"</strong>?
               </p>
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 space-y-1">
+                <p>
+                  Pagos registrados en este seguimiento que serán eliminados y revertidos:{' '}
+                  <strong>{deleteTarget.cantidadPagosSeguimiento}</strong>
+                </p>
+                <p>
+                  Importe total a revertir en Cajas/Deudas:{' '}
+                  <strong>{formatMoney(deleteTarget.montoPagosSeguimiento)}</strong>
+                </p>
+              </div>
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-relaxed">
-                Esta acción quitará el seguimiento de la lista y desvinculará su tabla de participantes.{' '}
-                <strong>No se eliminarán</strong> la actividad ni los pagos en Deudas, ni los usuarios Omega, ni las entradas o saldos de Cajas.
+                Esta acción eliminará el seguimiento y revertirá únicamente los pagos registrados desde este retiro (ajustando saldos de Cajas y restaurando el saldo pendiente en Deudas si aplica).{' '}
+                <strong>No se eliminarán</strong> la actividad de Deudas, los usuarios Omega ni movimientos ajenos a este retiro.
               </div>
             </div>
             <div className="flex justify-end space-x-2 pt-2 border-t border-slate-100">
@@ -1682,6 +1753,259 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: AGREGAR PARTICIPANTE MANUAL ==================== */}
+      {showAddPartModal && detalle && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-3 sm:p-4">
+          <form
+            onSubmit={handleConfirmAddParticipant}
+            className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]"
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50 shrink-0">
+              <div>
+                <h3 className="font-bold text-slate-900 text-base flex items-center space-x-2">
+                  <UserPlus className="w-4 h-4 text-emerald-600" />
+                  <span>Agregar Participante</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Seguimiento: <strong className="text-slate-800">{detalle.resumen.nombre}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddPartModal(false)}
+                aria-label="Cerrar modal"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1.5">Tipo de participante *</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAddPartTipo('EXTERNO')}
+                    className={`py-2.5 px-3 rounded-xl border font-bold text-xs transition ${
+                      addPartTipo === 'EXTERNO'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    Participante externo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAddPartTipo('OMEGA')}
+                    className={`py-2.5 px-3 rounded-xl border font-bold text-xs transition ${
+                      addPartTipo === 'OMEGA'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    Usuario Omega
+                  </button>
+                </div>
+              </div>
+
+              {addPartTipo === 'EXTERNO' ? (
+                <div className="space-y-2">
+                  <label className="block font-bold text-slate-700">Nombre completo *</label>
+                  <input
+                    type="text"
+                    required
+                    value={addPartNombre}
+                    onChange={(e) => setAddPartNombre(e.target.value)}
+                    placeholder="Nombre(s) Apellido Paterno Apellido Materno"
+                    className="w-full px-3 py-2.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none text-sm"
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    El participante externo existirá únicamente dentro de este seguimiento, no generará deuda en Deudas y se conservará al sincronizar Excel.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={addPartSearch}
+                      onChange={(e) => {
+                        setAddPartSearch(e.target.value);
+                        setAddPartPage(1);
+                      }}
+                      placeholder="Buscar usuario Omega por nombre completo o usuario..."
+                      className="w-full pl-9 pr-8 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                    {addPartSearch && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddPartSearch('');
+                          setAddPartPage(1);
+                        }}
+                        aria-label="Limpiar búsqueda"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="hidden sm:block overflow-x-auto rounded-xl border border-slate-200">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-100 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-600 font-bold">
+                          <th className="py-2.5 px-3 w-10">Sel.</th>
+                          <th className="py-2.5 px-3">Nombre completo</th>
+                          <th className="py-2.5 px-3">Usuario</th>
+                          <th className="py-2.5 px-3">Estado</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {addPartPaginados.map((u) => {
+                          const selected = addPartUsuarioId === u.usuarioId;
+                          return (
+                            <tr
+                              key={u.usuarioId}
+                              onClick={() => {
+                                if (!u.yaEnSeguimiento) setAddPartUsuarioId(u.usuarioId);
+                              }}
+                              className={`transition ${
+                                u.yaEnSeguimiento
+                                  ? 'opacity-55 bg-slate-50 cursor-not-allowed'
+                                  : selected
+                                  ? 'bg-emerald-50 hover:bg-emerald-100/70 cursor-pointer'
+                                  : 'hover:bg-slate-50 cursor-pointer'
+                              }`}
+                            >
+                              <td className="py-2.5 px-3">
+                                <input
+                                  type="radio"
+                                  name="nuevoParticipanteOmega"
+                                  checked={selected}
+                                  disabled={u.yaEnSeguimiento}
+                                  onChange={() => setAddPartUsuarioId(u.usuarioId)}
+                                  aria-label={`Seleccionar a ${u.nombreCompleto}`}
+                                  className="text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                                />
+                              </td>
+                              <td className="py-2.5 px-3 font-bold text-slate-900">{u.nombreCompleto}</td>
+                              <td className="py-2.5 px-3 text-slate-600">@{u.userName}</td>
+                              <td className="py-2.5 px-3">
+                                {u.yaEnSeguimiento ? (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">
+                                    Ya en seguimiento
+                                  </span>
+                                ) : selected ? (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-200 text-emerald-950">
+                                    Seleccionado
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700">
+                                    Disponible
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="sm:hidden space-y-2">
+                    {addPartPaginados.map((u) => {
+                      const selected = addPartUsuarioId === u.usuarioId;
+                      return (
+                        <button
+                          key={u.usuarioId}
+                          type="button"
+                          disabled={u.yaEnSeguimiento}
+                          onClick={() => setAddPartUsuarioId(u.usuarioId)}
+                          className={`w-full text-left p-3 rounded-xl border transition flex items-center justify-between gap-2 ${
+                            u.yaEnSeguimiento
+                              ? 'opacity-55 bg-slate-50 border-slate-200'
+                              : selected
+                              ? 'bg-emerald-50 border-emerald-400 ring-1 ring-emerald-400'
+                              : 'bg-white border-slate-200'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-900 text-xs truncate">{u.nombreCompleto}</p>
+                            <p className="text-[11px] text-slate-500">@{u.userName}</p>
+                          </div>
+                          {u.yaEnSeguimiento ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700 shrink-0">
+                              Ya en seguimiento
+                            </span>
+                          ) : selected ? (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white shrink-0">
+                              Seleccionado
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {addPartTotalPages > 1 && (
+                    <div className="flex items-center justify-between pt-1 text-xs text-slate-600">
+                      <span>
+                        Mostrando {(safeAddPartPage - 1) * 8 + 1}–
+                        {Math.min(safeAddPartPage * 8, addPartFiltrados.length)} de {addPartFiltrados.length}
+                      </span>
+                      <div className="flex items-center space-x-1.5">
+                        <button
+                          type="button"
+                          disabled={safeAddPartPage <= 1}
+                          onClick={() => setAddPartPage((p) => Math.max(1, p - 1))}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold"
+                        >
+                          Anterior
+                        </button>
+                        <span className="px-2 font-bold">
+                          {safeAddPartPage} / {addPartTotalPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safeAddPartPage >= addPartTotalPages}
+                          onClick={() => setAddPartPage((p) => Math.min(addPartTotalPages, p + 1))}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold"
+                        >
+                          Siguiente
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50 flex justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowAddPartModal(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-xl"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  addingPart ||
+                  (addPartTipo === 'EXTERNO' ? !addPartNombre.trim() : !addPartUsuarioId)
+                }
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl disabled:opacity-50"
+              >
+                {addingPart ? 'Agregando...' : 'Agregar participante'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

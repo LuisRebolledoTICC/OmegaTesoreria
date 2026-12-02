@@ -325,13 +325,71 @@ public static class SeguimientosTests
                 throw new Exception("No se corrigió el nombre correctamente.");
         });
 
-        await AssertAsync("9. Eliminar retiro sin alterar Deudas, Cajas, Usuarios ni movimientos financieros", async () =>
+        await AssertAsync("9. Agregar participante manual (externo y Omega) sin duplicar y conservando al sincronizar Excel", async () =>
         {
-            var saldoEfAntes = (await context.Cajas.FirstAsync(c => c.Id == cajaEfectivo.Id)).SaldoActual;
-            var saldoTrAntes = (await context.Cajas.FirstAsync(c => c.Id == cajaTransf.Id)).SaldoActual;
-            var opsAntes = await context.Operaciones.CountAsync();
+            // Agregar externo manual
+            var det1 = await seguimientosService.AgregarParticipanteManualAsync(
+                seguimientoId,
+                new AgregarParticipanteManualRequest("EXTERNO", "Sofía Manual Ramírez", null),
+                admin.UserName);
+            if (!det1.Participantes.Any(p => !p.EsOmega && p.NombreCompleto == "Sofía Manual Ramírez"))
+                throw new Exception("No se agregó el participante externo manual.");
+
+            // Rechazar duplicado externo
+            bool rechazoDup = false;
+            try
+            {
+                await seguimientosService.AgregarParticipanteManualAsync(
+                    seguimientoId,
+                    new AgregarParticipanteManualRequest("EXTERNO", "sofia manual ramirez", null),
+                    admin.UserName);
+            }
+            catch (InvalidOperationException) { rechazoDup = true; }
+            if (!rechazoDup)
+                throw new Exception("Debió rechazar el participante externo duplicado.");
+
+            // Nuevo usuario Omega creado después de la actividad -> agregarlo manualmente sin duplicar
+            var nuevoOmega = new User { Nombre = "Elena Nueva", UserName = "elena", PasswordHash = "hash", Rol = "Omega", Activo = true };
+            context.Users.Add(nuevoOmega);
+            await context.SaveChangesAsync();
+
+            var det2 = await seguimientosService.AgregarParticipanteManualAsync(
+                seguimientoId,
+                new AgregarParticipanteManualRequest("OMEGA", null, nuevoOmega.Id),
+                admin.UserName);
+            if (!det2.Participantes.Any(p => p.EsOmega && p.UsuarioId == nuevoOmega.Id))
+                throw new Exception("No se agregó el usuario Omega manual.");
+
+            // Rechazar duplicado Omega
+            bool rechazoOmDup = false;
+            try
+            {
+                await seguimientosService.AgregarParticipanteManualAsync(
+                    seguimientoId,
+                    new AgregarParticipanteManualRequest("OMEGA", null, nuevoOmega.Id),
+                    admin.UserName);
+            }
+            catch (InvalidOperationException) { rechazoOmDup = true; }
+            if (!rechazoOmDup)
+                throw new Exception("Debió rechazar agregar dos veces al mismo usuario Omega.");
+
+            // Sincronizar Excel conserva a Sofía Manual Ramírez
+            using var excelKeep = BuildExcelStream(("Carlos", "Externo", ""));
+            await seguimientosService.SincronizarExcelAsync(seguimientoId, excelKeep, admin.UserName);
+            var det3 = await seguimientosService.GetSeguimientoDetalleAsync(seguimientoId);
+            if (!det3.Participantes.Any(p => p.NombreCompleto == "Sofía Manual Ramírez"))
+                throw new Exception("La sincronización de Excel eliminó al participante manual.");
+        });
+
+        await AssertAsync("10. Eliminar retiro revierte sus pagos (Cajas y Deudas) sin afectar otros movimientos ni permitir doble reversión", async () =>
+        {
+            // Crear una entrada ajena en Caja Efectivo para comprobar que no se toca
+            var opAjena = await tesoreriaService.RegistrarEntradaAsync(
+                new EntradaRequest { CajaId = cajaEfectivo.Id, Importe = 100m, Concepto = "Entrada ajena", Descripcion = "Otro módulo" },
+                admin.Id, admin.UserName);
+
             var deudasActAntes = await context.ActividadesDeuda.CountAsync();
-            var pagosDeudaAntes = await context.HistorialPagosDeuda.CountAsync();
+            var usersAntes = await context.Users.CountAsync();
 
             await seguimientosService.EliminarSeguimientoAsync(seguimientoId, admin.UserName);
 
@@ -339,14 +397,39 @@ public static class SeguimientosTests
             if (listaActiva.Any(s => s.Id == seguimientoId))
                 throw new Exception("El retiro eliminado no debe aparecer en el listado activo.");
 
-            if ((await context.Cajas.FirstAsync(c => c.Id == cajaEfectivo.Id)).SaldoActual != saldoEfAntes ||
-                (await context.Cajas.FirstAsync(c => c.Id == cajaTransf.Id)).SaldoActual != saldoTrAntes)
-                throw new Exception("Eliminar el retiro modificó el saldo de las cajas.");
+            // Caja Efectivo tenía $500 (Juan) + $100 (opAjena) = $600 -> debe quedar en $100
+            var saldoEfDespues = (await context.Cajas.FirstAsync(c => c.Id == cajaEfectivo.Id)).SaldoActual;
+            if (saldoEfDespues != 100m)
+                throw new Exception($"Saldo efectivo esperado 100, obtenido {saldoEfDespues}");
 
-            if (await context.Operaciones.CountAsync() != opsAntes ||
-                await context.ActividadesDeuda.CountAsync() != deudasActAntes ||
-                await context.HistorialPagosDeuda.CountAsync() != pagosDeudaAntes)
-                throw new Exception("Eliminar el retiro alteró operaciones o registros de Deudas.");
+            // Caja Transferencias tenía $500 (Carlos externo) -> debe quedar en $0
+            var saldoTrDespues = (await context.Cajas.FirstAsync(c => c.Id == cajaTransf.Id)).SaldoActual;
+            if (saldoTrDespues != 0m)
+                throw new Exception($"Saldo transferencias esperado 0, obtenido {saldoTrDespues}");
+
+            // La entrada ajena debe seguir existiendo
+            if (!await context.Operaciones.AnyAsync(o => o.Id == opAjena.Id))
+                throw new Exception("Se eliminó una operación ajena al retiro.");
+
+            // La actividad de Deudas y usuarios Omega deben seguir intactos
+            if (await context.ActividadesDeuda.CountAsync() != deudasActAntes ||
+                await context.Users.CountAsync() != usersAntes)
+                throw new Exception("No debieron eliminarse actividades de Deudas ni usuarios Omega.");
+
+            // El pago de Juan en Deudas debió revertirse (sin pagos confirmados para esa actividad)
+            var asigJuan = await context.AsignacionesActividadDeuda.FirstAsync(a => a.ActividadDeudaId == actividad.Id && a.UsuarioId == juan.Id);
+            if (await context.HistorialPagosDeuda.AnyAsync(h => h.AsignacionActividadDeudaId == asigJuan.Id && h.Estado == "CONFIRMADO"))
+                throw new Exception("El pago Omega aplicado desde el retiro debió eliminarse de Deudas.");
+
+            // Intentar eliminar por segunda vez debe fallar y no duplicar reversiones
+            bool rechazoDoble = false;
+            try
+            {
+                await seguimientosService.EliminarSeguimientoAsync(seguimientoId, admin.UserName);
+            }
+            catch (KeyNotFoundException) { rechazoDoble = true; }
+            if (!rechazoDoble)
+                throw new Exception("No debió permitir eliminar el mismo retiro dos veces.");
         });
 
         Console.WriteLine("==================================================");

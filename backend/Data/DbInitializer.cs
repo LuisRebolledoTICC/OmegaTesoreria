@@ -102,7 +102,7 @@ public static class DbInitializer
                 "deudas_pagos_registrar", "deudas_pagos_revertir", "deudas_pagos_historial", "deudas_movimientos_bancarios",
                 "eventos_consultar", "eventos_crear", "eventos_editar", "eventos_cancelar",
                 "seguimientos_consultar", "seguimientos_crear", "seguimientos_sincronizar", "seguimientos_vincular",
-                "seguimientos_pagos_registrar", "seguimientos_asistencia_editar", "seguimientos_cerrar", "seguimientos_eliminar"
+                "seguimientos_pagos_registrar", "seguimientos_asistencia_editar", "seguimientos_cerrar"
             };
             var omegaExtras = new[]
             {

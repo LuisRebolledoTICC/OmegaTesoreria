@@ -39,7 +39,8 @@ import {
   SeguimientoResumen,
   SeguimientoDetalle,
   SincronizarSeguimientoResult,
-  ActividadDeudaSelectorItem
+  ActividadDeudaSelectorItem,
+  UsuarioOmegaDisponible
 } from '../types';
 
 // Detect host for optional VITE_API_URL, Vite Dev (LAN/Localhost) and Embedded Production mode (Render)
@@ -1343,6 +1344,25 @@ export const api = {
       method: 'PUT',
       headers: getHeaders(),
       body: JSON.stringify({ nombreCompleto }),
+    });
+    return handleResponse<SeguimientoDetalle>(res);
+  },
+
+  async getUsuariosOmegaDisponibles(seguimientoId: number): Promise<UsuarioOmegaDisponible[]> {
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos/${seguimientoId}/usuarios-omega-disponibles`, {
+      headers: getHeaders(),
+    });
+    return handleResponse<UsuarioOmegaDisponible[]>(res);
+  },
+
+  async agregarParticipanteManual(
+    seguimientoId: number,
+    data: { tipo: 'OMEGA' | 'EXTERNO'; nombreCompleto?: string; usuarioId?: number }
+  ): Promise<SeguimientoDetalle> {
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos/${seguimientoId}/participantes`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(data),
     });
     return handleResponse<SeguimientoDetalle>(res);
   },

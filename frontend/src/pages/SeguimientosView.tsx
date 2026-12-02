@@ -19,7 +19,9 @@ import {
   X,
   UserCheck,
   ListChecks,
-  Upload
+  Upload,
+  Trash2,
+  Pencil
 } from 'lucide-react';
 import {
   ActividadDeudaSelectorItem,
@@ -45,6 +47,7 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
   const canPagar = isAdmin || canAccessModule('seguimientos_pagos_registrar');
   const canAsistencia = isAdmin || canAccessModule('seguimientos_asistencia_editar');
   const canCerrar = isAdmin || canAccessModule('seguimientos_cerrar');
+  const canEliminar = isAdmin || canAccessModule('seguimientos_eliminar') || canCrear;
 
   const [seguimientos, setSeguimientos] = useState<SeguimientoResumen[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -89,9 +92,14 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
   const [payIdempotencyKey, setPayIdempotencyKey] = useState('');
   const [paying, setPaying] = useState(false);
 
-  // Busy state asistencia / cierre
+  // Busy state asistencia / cierre / eliminar / corregir nombre
   const [busyParticipanteId, setBusyParticipanteId] = useState<number | null>(null);
   const [closingOrOpening, setClosingOrOpening] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<SeguimientoResumen | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [editNameTarget, setEditNameTarget] = useState<SeguimientoParticipante | null>(null);
+  const [editNameValue, setEditNameValue] = useState('');
+  const [savingName, setSavingName] = useState(false);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -353,6 +361,54 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
     }
   };
 
+  const handleConfirmDeleteRetiro = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await api.eliminarSeguimiento(deleteTarget.id);
+      showToast(`Retiro "${deleteTarget.nombre}" eliminado. Deudas y Cajas permanecen intactos.`);
+      if (selectedId === deleteTarget.id) {
+        setSelectedId(null);
+        setDetalle(null);
+      }
+      setDeleteTarget(null);
+      await loadSeguimientos();
+    } catch (err: any) {
+      setError(err.message || 'No se pudo eliminar el retiro.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleOpenEditName = (p: SeguimientoParticipante) => {
+    setEditNameTarget(p);
+    setEditNameValue(p.nombreExcel || p.nombreCompleto);
+    setError(null);
+  };
+
+  const handleConfirmEditName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detalle || !editNameTarget) return;
+    setSavingName(true);
+    setError(null);
+    try {
+      const updated = await api.corregirNombreParticipante(
+        detalle.resumen.id,
+        editNameTarget.id,
+        editNameValue.trim()
+      );
+      setDetalle(updated);
+      setEditNameTarget(null);
+      showToast('Nombre del participante corregido correctamente.');
+      await loadSeguimientos();
+    } catch (err: any) {
+      setError(err.message || 'No se pudo corregir el nombre.');
+    } finally {
+      setSavingName(false);
+    }
+  };
+
   const omegaCandidatos = useMemo(() => {
     if (!detalle) return [];
     return detalle.participantes.filter((p) => p.esOmega);
@@ -504,6 +560,21 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
                       <p className="font-bold text-amber-900">{s.asistenciasPendientes}</p>
                     </div>
                   </div>
+                  {canEliminar && (
+                    <div className="mt-3 pt-2.5 border-t border-slate-100 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteTarget(s);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 inline-flex items-center space-x-1 transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Eliminar retiro</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -607,6 +678,16 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
                     >
                       <Unlock className="w-3.5 h-3.5" />
                       <span>Reabrir</span>
+                    </button>
+                  )}
+                  {canEliminar && (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(detalle.resumen)}
+                      className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold flex items-center space-x-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Eliminar retiro</span>
                     </button>
                   )}
                 </div>
@@ -761,6 +842,11 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
                                 Posible coincidencia con Omega: {p.posibleCoincidenciaNombre}
                               </p>
                             )}
+                            {p.esPosibleMarcaTemporal && (
+                              <p className="text-[11px] text-rose-700 font-semibold mt-0.5">
+                                Registro con marca temporal / encabezado — corrige el nombre manualmente
+                              </p>
+                            )}
                           </td>
                           <td className="py-3 px-4">
                             <span
@@ -802,6 +888,17 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
                             </div>
                           </td>
                           <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
+                            {!p.esOmega && (canCrear || canSincronizar || canVincular) && !isCerrado && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditName(p)}
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] inline-flex items-center space-x-1"
+                                title="Corregir nombre del participante"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>{p.esPosibleMarcaTemporal ? 'Corregir nombre' : 'Editar'}</span>
+                              </button>
+                            )}
                             {!p.esOmega && canVincular && !isCerrado && (
                               <button
                                 type="button"
@@ -892,8 +989,18 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
                         </div>
                       </div>
 
-                      {((!p.esOmega && canVincular) || (canPagar && p.saldoPendiente > 0 && p.estadoAsistencia !== 'NO_ASISTIO')) && !isCerrado && (
-                        <div className="flex gap-2 pt-2 border-t border-slate-100">
+                      {((!p.esOmega && (canVincular || canCrear || canSincronizar)) || (canPagar && p.saldoPendiente > 0 && p.estadoAsistencia !== 'NO_ASISTIO')) && !isCerrado && (
+                        <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+                          {!p.esOmega && (canCrear || canSincronizar || canVincular) && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditName(p)}
+                              className="py-2 px-3 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center space-x-1"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>{p.esPosibleMarcaTemporal ? 'Corregir nombre' : 'Editar'}</span>
+                            </button>
+                          )}
                           {!p.esOmega && canVincular && (
                             <button
                               type="button"
@@ -1056,7 +1163,7 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
               </button>
             </div>
             <p className="text-xs text-slate-600">
-              Solo se extraerá el <strong>nombre completo</strong>. No se importará teléfono, correo, fecha ni pagos del archivo, ni se eliminarán registros previos.
+              Se leerán únicamente las columnas <strong>D (Nombre(s))</strong>, <strong>E (Apellido Paterno)</strong> y <strong>F (Apellido Materno)</strong> desde la <strong>fila 2</strong> en adelante (ignorando la fila 1 de encabezados y la columna A de Marca temporal). No se importará teléfono, correo ni pagos, ni se eliminarán registros previos.
             </p>
             {detalle.resumen.googleSheetsUrl && (
               <button
@@ -1230,6 +1337,88 @@ export const SeguimientosView: React.FC<SeguimientosViewProps> = ({ cajas, onBal
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* ==================== MODAL: CORREGIR NOMBRE DE PARTICIPANTE ==================== */}
+      {editNameTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <form onSubmit={handleConfirmEditName} className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-bold text-slate-900 text-base">Corregir Nombre del Participante</h3>
+              <button type="button" onClick={() => setEditNameTarget(null)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="text-xs space-y-3">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <p className="text-slate-500">Valor actual:</p>
+                <p className="font-bold text-slate-900">{editNameTarget.nombreCompleto}</p>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Nombre completo correcto *</label>
+                <input
+                  type="text"
+                  required
+                  value={editNameValue}
+                  onChange={(e) => setEditNameValue(e.target.value)}
+                  placeholder="Nombre(s) Apellido Paterno Apellido Materno"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Se conservarán todos los pagos y asistencias ya registrados para este participante.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end space-x-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setEditNameTarget(null)} className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">
+                Cancelar
+              </button>
+              <button type="submit" disabled={savingName} className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-xl disabled:opacity-50">
+                {savingName ? 'Guardando...' : 'Guardar Nombre'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ==================== MODAL: CONFIRMAR ELIMINAR RETIRO ==================== */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-bold text-rose-700 text-base flex items-center space-x-2">
+                <Trash2 className="w-4 h-4" />
+                <span>Eliminar Retiro</span>
+              </h3>
+              <button type="button" onClick={() => setDeleteTarget(null)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="text-xs text-slate-700 space-y-2.5">
+              <p>
+                ¿Estás seguro de que deseas eliminar el seguimiento del retiro{' '}
+                <strong className="text-slate-900">"{deleteTarget.nombre}"</strong>?
+              </p>
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-relaxed">
+                Esta acción quitará el seguimiento de la lista y desvinculará su tabla de participantes.{' '}
+                <strong>No se eliminarán</strong> la actividad ni los pagos en Deudas, ni los usuarios Omega, ni las entradas o saldos de Cajas.
+              </div>
+            </div>
+            <div className="flex justify-end space-x-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleConfirmDeleteRetiro}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl disabled:opacity-50"
+              >
+                {deleting ? 'Eliminando...' : 'Sí, eliminar retiro'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

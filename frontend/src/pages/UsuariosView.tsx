@@ -84,6 +84,7 @@ const GRUPOS_PERMISOS = [
       { id: 'seguimientos_pagos_registrar', nombre: 'Seguimientos: Registrar pagos', descripcion: 'Permite registrar pagos Omega (Deudas) y externos (Caja)' },
       { id: 'seguimientos_asistencia_editar', nombre: 'Seguimientos: Pasar lista', descripcion: 'Permite actualizar el estado de asistencia (Pendiente, Asistió, No asistió)' },
       { id: 'seguimientos_cerrar', nombre: 'Seguimientos: Cerrar y reabrir', descripcion: 'Permite cerrar o reabrir seguimientos cuando todo esté resuelto' },
+      { id: 'seguimientos_eliminar', nombre: 'Seguimientos: Eliminar retiros', descripcion: 'Permite eliminar seguimientos conservando los movimientos financieros de Cajas y Deudas' },
     ],
   },
   {

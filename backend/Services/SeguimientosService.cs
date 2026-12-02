@@ -22,6 +22,8 @@ public interface ISeguimientosService
     Task<SeguimientoDetalleDto> CambiarAsistenciaLoteAsync(int seguimientoId, CambiarAsistenciaLoteRequest request, int currentUserId, string currentUserName, bool isAdmin);
     Task<SeguimientoDetalleDto> CerrarSeguimientoAsync(int seguimientoId, string currentUserName);
     Task<SeguimientoDetalleDto> ReabrirSeguimientoAsync(int seguimientoId, string currentUserName);
+    Task<SeguimientoDetalleDto> CorregirNombreParticipanteAsync(int seguimientoId, int participanteId, CorregirNombreParticipanteRequest request, string currentUserName);
+    Task EliminarSeguimientoAsync(int seguimientoId, string currentUserName);
 }
 
 public class SeguimientosService : ISeguimientosService
@@ -53,6 +55,21 @@ public class SeguimientosService : ISeguimientosService
                 sb.Append(ch);
         }
         return sb.ToString().Normalize(NormalizationForm.FormC);
+    }
+
+    internal static bool EsMarcaTemporalOEncabezado(string? texto)
+    {
+        if (string.IsNullOrWhiteSpace(texto)) return false;
+        var trimmed = texto.Trim();
+        var norm = NormalizarNombre(trimmed);
+
+        if (norm is "marca temporal" or "timestamp" or "nombre(s)" or "apellido paterno" or "apellido materno" or "nombre completo")
+            return true;
+
+        if (Regex.IsMatch(trimmed, @"^\d{1,4}[/-]\d{1,2}[/-]\d{1,4}(\s+\d{1,2}:\d{2}(:\d{2})?.*)?$"))
+            return true;
+
+        return false;
     }
 
     private static DateTime EnsureUtc(DateTime dt) =>
@@ -176,7 +193,8 @@ public class SeguimientosService : ISeguimientosService
                 p.FechaAsistencia,
                 p.AsistenciaRegistradaPor,
                 matchId,
-                matchNombre
+                matchNombre,
+                !esOmega && EsMarcaTemporalOEncabezado(p.NombreExcel)
             ));
         }
 
@@ -265,7 +283,7 @@ public class SeguimientosService : ISeguimientosService
                 .ThenInclude(p => p.Pagos)
             .Include(s => s.Pagos)
             .Include(s => s.Historial)
-            .FirstOrDefaultAsync(s => s.Id == seguimientoId)
+            .FirstOrDefaultAsync(s => s.Id == seguimientoId && !s.Eliminado)
             ?? throw new KeyNotFoundException("Seguimiento de retiro no encontrado.");
     }
 
@@ -273,6 +291,7 @@ public class SeguimientosService : ISeguimientosService
     {
         var list = await _context.SeguimientosRetiro
             .AsNoTracking()
+            .Where(s => !s.Eliminado)
             .Include(s => s.ActividadDeuda)
             .Include(s => s.Participantes)
                 .ThenInclude(p => p.AsignacionActividadDeuda!)
@@ -401,8 +420,9 @@ public class SeguimientosService : ISeguimientosService
     }
 
     /// <summary>
-    /// Extrae ÚNICAMENTE el nombre completo del participante desde un archivo Excel (.xlsx).
-    /// No importa ni lee ninguna otra columna (teléfono, correo, forma de pago, fecha, estado, etc.).
+    /// Extrae ÚNICAMENTE el nombre completo concatenando las columnas D (Nombre(s)), E (Apellido Paterno)
+    /// y F (Apellido Materno) desde la fila 2 en adelante.
+    /// Ignora por completo la fila 1 (encabezados), la columna A (Marca temporal) y cualquier otra columna.
     /// </summary>
     internal static List<string> ExtraerSoloNombresDeExcel(Stream excelStream)
     {
@@ -412,53 +432,74 @@ public class SeguimientosService : ISeguimientosService
 
         var rangeUsed = ws.RangeUsed();
         if (rangeUsed == null)
-            return new List<string>();
+            throw new InvalidOperationException("El archivo de Excel está vacío. Debe contener las columnas D (Nombre(s)), E (Apellido Paterno) y F (Apellido Materno) en la fila 1.");
 
-        int firstRow = rangeUsed.FirstRow().RowNumber();
         int lastRow = rangeUsed.LastRow().RowNumber();
-        int firstCol = rangeUsed.FirstColumn().ColumnNumber();
         int lastCol = rangeUsed.LastColumn().ColumnNumber();
 
-        int nameCol = -1;
-        int startDataRow = firstRow;
+        if (lastCol < 6)
+            throw new InvalidOperationException("El archivo no tiene la estructura esperada. Debe contener al menos hasta la columna F con: Columna D 'Nombre(s)', Columna E 'Apellido Paterno' y Columna F 'Apellido Materno'.");
 
-        // Buscar encabezado explícito de nombre completo en las primeras filas
-        int headerScanEnd = Math.Min(lastRow, firstRow + 4);
-        for (int r = firstRow; r <= headerScanEnd && nameCol == -1; r++)
+        // Validar encabezados en la fila 1 (priorizando columnas D=4, E=5, F=6; nunca usar columna A / Marca temporal)
+        int colNombre = 4;
+        int colPaterno = 5;
+        int colMaterno = 6;
+
+        var hD = NormalizarNombre(ws.Cell(1, 4).GetString());
+        var hE = NormalizarNombre(ws.Cell(1, 5).GetString());
+        var hF = NormalizarNombre(ws.Cell(1, 6).GetString());
+
+        bool defValid = hD.Contains("nombre") && !hD.Contains("marca") &&
+                        hE.Contains("paterno") &&
+                        hF.Contains("materno");
+
+        if (!defValid)
         {
-            for (int c = firstCol; c <= lastCol; c++)
+            // Buscar por encabezado exacto en columnas >= 2 (nunca columna A / Marca temporal)
+            colNombre = -1;
+            colPaterno = -1;
+            colMaterno = -1;
+            for (int c = 2; c <= lastCol; c++)
             {
-                var headerNorm = NormalizarNombre(ws.Cell(r, c).GetString());
-                if (headerNorm is "nombre completo" or "nombre" or "nombres" or "participante" or "asistente" or "nombre y apellido" or "nombre completo del participante")
-                {
-                    nameCol = c;
-                    startDataRow = r + 1;
-                    break;
-                }
+                var h = NormalizarNombre(ws.Cell(1, c).GetString());
+                if (h == "marca temporal" || h == "timestamp") continue;
+                if (colNombre == -1 && (h == "nombre(s)" || h == "nombres" || h == "nombre")) colNombre = c;
+                else if (colPaterno == -1 && (h == "apellido paterno" || h == "paterno")) colPaterno = c;
+                else if (colMaterno == -1 && (h == "apellido materno" || h == "materno")) colMaterno = c;
+            }
+
+            if (colNombre == -1 || colPaterno == -1 || colMaterno == -1)
+            {
+                throw new InvalidOperationException(
+                    "El archivo no tiene la estructura esperada en la fila 1. " +
+                    "Se requieren las columnas: Columna D 'Nombre(s)', Columna E 'Apellido Paterno' y Columna F 'Apellido Materno'. " +
+                    "La sincronización fue cancelada sin importar datos.");
             }
         }
 
-        if (nameCol == -1)
-        {
-            nameCol = firstCol;
-            var firstCellNorm = NormalizarNombre(ws.Cell(firstRow, nameCol).GetString());
-            if (firstCellNorm.Contains("nombre") || firstCellNorm.Contains("participante") || firstCellNorm == "#")
-                startDataRow = firstRow + 1;
-        }
+        if (lastRow < 2)
+            return new List<string>();
 
         var nombres = new List<string>();
         var vistosNorm = new HashSet<string>();
 
-        for (int r = startDataRow; r <= lastRow; r++)
+        // Lectura obligatoria desde la fila 2 en adelante (la fila 1 nunca se importa)
+        for (int r = 2; r <= lastRow; r++)
         {
-            var raw = ws.Cell(r, nameCol).GetString();
-            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var partNombre = Regex.Replace((ws.Cell(r, colNombre).GetString() ?? string.Empty).Trim(), @"\s+", " ");
+            var partPaterno = Regex.Replace((ws.Cell(r, colPaterno).GetString() ?? string.Empty).Trim(), @"\s+", " ");
+            var partMaterno = Regex.Replace((ws.Cell(r, colMaterno).GetString() ?? string.Empty).Trim(), @"\s+", " ");
 
-            var cleaned = Regex.Replace(raw.Trim(), @"\s+", " ");
-            var norm = NormalizarNombre(cleaned);
+            var fullName = string.Join(" ", new[] { partNombre, partPaterno, partMaterno }.Where(s => !string.IsNullOrEmpty(s)));
+            if (string.IsNullOrWhiteSpace(fullName)) continue;
+
+            // Protección adicional para nunca importar un valor de marca temporal
+            if (EsMarcaTemporalOEncabezado(fullName)) continue;
+
+            var norm = NormalizarNombre(fullName);
             if (string.IsNullOrWhiteSpace(norm)) continue;
             if (vistosNorm.Add(norm))
-                nombres.Add(cleaned);
+                nombres.Add(fullName);
         }
 
         return nombres;
@@ -469,7 +510,9 @@ public class SeguimientosService : ISeguimientosService
         var seg = await _context.SeguimientosRetiro
             .Include(s => s.Participantes)
                 .ThenInclude(p => p.Usuario)
-            .FirstOrDefaultAsync(s => s.Id == seguimientoId)
+            .Include(s => s.Participantes)
+                .ThenInclude(p => p.Pagos)
+            .FirstOrDefaultAsync(s => s.Id == seguimientoId && !s.Eliminado)
             ?? throw new KeyNotFoundException("Seguimiento no encontrado.");
 
         if (seg.Estado == "CERRADO")
@@ -489,6 +532,19 @@ public class SeguimientosService : ISeguimientosService
         else
         {
             throw new InvalidOperationException("Configura un enlace de Google Sheets o adjunta un archivo .xlsx para actualizar.");
+        }
+
+        // Limpiar de forma segura filas que correspondan exactamente a encabezados importados por error previo (sin pagos ni asistencia)
+        var encabezadosErroneos = seg.Participantes
+            .Where(p => p.UsuarioId == null &&
+                        p.Pagos.Count == 0 &&
+                        p.EstadoAsistencia == "PENDIENTE" &&
+                        NormalizarNombre(p.NombreExcel) is "marca temporal" or "timestamp" or "nombre(s)" or "apellido paterno" or "apellido materno" or "nombre completo")
+            .ToList();
+        foreach (var enc in encabezadosErroneos)
+        {
+            seg.Participantes.Remove(enc);
+            _context.SeguimientoParticipantes.Remove(enc);
         }
 
         // Solo omitir nombres que ya existen en este seguimiento provenientes de Excel (externos o ya vinculados a Omega)
@@ -1050,5 +1106,82 @@ public class SeguimientosService : ISeguimientosService
 
         await _context.SaveChangesAsync();
         return await GetSeguimientoDetalleAsync(seguimientoId);
+    }
+
+    public async Task<SeguimientoDetalleDto> CorregirNombreParticipanteAsync(
+        int seguimientoId,
+        int participanteId,
+        CorregirNombreParticipanteRequest request,
+        string currentUserName)
+    {
+        if (string.IsNullOrWhiteSpace(request.NombreCompleto))
+            throw new InvalidOperationException("El nombre completo es obligatorio.");
+
+        var nombreLimpio = Regex.Replace(request.NombreCompleto.Trim(), @"\s+", " ");
+        if (EsMarcaTemporalOEncabezado(nombreLimpio))
+            throw new InvalidOperationException("El nombre ingresado parece una marca temporal o encabezado. Ingresa el nombre completo real del participante.");
+
+        var seg = await _context.SeguimientosRetiro
+            .Include(s => s.Participantes)
+                .ThenInclude(p => p.Usuario)
+            .FirstOrDefaultAsync(s => s.Id == seguimientoId && !s.Eliminado)
+            ?? throw new KeyNotFoundException("Seguimiento no encontrado.");
+
+        if (seg.Estado == "CERRADO")
+            throw new InvalidOperationException("El seguimiento está cerrado.");
+
+        var participante = seg.Participantes.FirstOrDefault(p => p.Id == participanteId)
+            ?? throw new KeyNotFoundException("Participante no encontrado en este seguimiento.");
+
+        var normNuevo = NormalizarNombre(nombreLimpio);
+        bool duplicado = seg.Participantes.Any(p =>
+            p.Id != participanteId &&
+            (NormalizarNombre(p.NombreExcel) == normNuevo ||
+             (p.Usuario != null && NormalizarNombre(p.Usuario.Nombre) == normNuevo)));
+
+        if (duplicado)
+            throw new InvalidOperationException($"Ya existe un participante llamado '{nombreLimpio}' en este seguimiento. Si corresponde a un usuario Omega, usa la opción 'Relacionar'.");
+
+        var nombreAnterior = participante.NombreExcel ?? participante.Usuario?.Nombre ?? $"#{participante.Id}";
+        participante.NombreExcel = nombreLimpio;
+        participante.NombreNormalizado = normNuevo;
+
+        _context.SeguimientoRetiroHistorial.Add(new SeguimientoRetiroHistorial
+        {
+            SeguimientoRetiroId = seg.Id,
+            ParticipanteId = participante.Id,
+            TipoEvento = "CORRECCION_NOMBRE",
+            Descripcion = $"Se corrigió el nombre de '{nombreAnterior}' a '{nombreLimpio}' conservando pagos y asistencias.",
+            UsuarioNombre = currentUserName,
+            FechaEvento = DateTime.UtcNow
+        });
+
+        await _context.SaveChangesAsync();
+        return await GetSeguimientoDetalleAsync(seguimientoId);
+    }
+
+    public async Task EliminarSeguimientoAsync(int seguimientoId, string currentUserName)
+    {
+        var seg = await _context.SeguimientosRetiro
+            .Include(s => s.Pagos)
+            .FirstOrDefaultAsync(s => s.Id == seguimientoId && !s.Eliminado)
+            ?? throw new KeyNotFoundException("Seguimiento de retiro no encontrado.");
+
+        // Eliminación lógica para conservar íntegramente trazabilidad financiera, movimientos en Cajas y Deudas
+        seg.Eliminado = true;
+        seg.EliminadoPor = currentUserName;
+        seg.FechaEliminacion = DateTime.UtcNow;
+
+        _context.Auditoria.Add(new Auditoria
+        {
+            UsuarioNombre = currentUserName,
+            Accion = "ELIMINAR_SEGUIMIENTO_RETIRO",
+            Entidad = "SeguimientoRetiro",
+            EntidadId = seg.Id.ToString(),
+            FechaHora = DateTime.UtcNow,
+            Descripcion = $"Eliminó lógicamente el seguimiento '{seg.Nombre}' (pagos conservados: {seg.Pagos.Count}, sin alterar Deudas ni Cajas)."
+        });
+
+        await _context.SaveChangesAsync();
     }
 }

@@ -80,7 +80,7 @@ public static class DbInitializer
                 "deudas_pagos_registrar", "deudas_pagos_revertir", "deudas_pagos_historial", "deudas_movimientos_bancarios",
                 "eventos_consultar", "eventos_crear", "eventos_editar", "eventos_cancelar", "eventos_eliminar",
                 "seguimientos_consultar", "seguimientos_crear", "seguimientos_sincronizar", "seguimientos_vincular",
-                "seguimientos_pagos_registrar", "seguimientos_asistencia_editar", "seguimientos_cerrar"
+                "seguimientos_pagos_registrar", "seguimientos_asistencia_editar", "seguimientos_cerrar", "seguimientos_eliminar"
             };
             var tesoreroExtras = new[]
             {
@@ -102,7 +102,7 @@ public static class DbInitializer
                 "deudas_pagos_registrar", "deudas_pagos_revertir", "deudas_pagos_historial", "deudas_movimientos_bancarios",
                 "eventos_consultar", "eventos_crear", "eventos_editar", "eventos_cancelar",
                 "seguimientos_consultar", "seguimientos_crear", "seguimientos_sincronizar", "seguimientos_vincular",
-                "seguimientos_pagos_registrar", "seguimientos_asistencia_editar", "seguimientos_cerrar"
+                "seguimientos_pagos_registrar", "seguimientos_asistencia_editar", "seguimientos_cerrar", "seguimientos_eliminar"
             };
             var omegaExtras = new[]
             {
@@ -806,7 +806,10 @@ public static class DbInitializer
                 FechaCreacion TEXT NOT NULL,
                 UltimaSincronizacion TEXT NULL,
                 CerradoPor TEXT NULL,
-                FechaCierre TEXT NULL
+                FechaCierre TEXT NULL,
+                Eliminado INTEGER NOT NULL DEFAULT 0,
+                EliminadoPor TEXT NULL,
+                FechaEliminacion TEXT NULL
             );",
             @"CREATE TABLE IF NOT EXISTS SeguimientoParticipantes (
                 Id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -862,6 +865,9 @@ public static class DbInitializer
             {
                 await context.Database.ExecuteSqlRawAsync(sql);
             }
+            await AddColumnIfNotExistsAsync(context, "SeguimientosRetiro", "Eliminado", "INTEGER NOT NULL DEFAULT 0");
+            await AddColumnIfNotExistsAsync(context, "SeguimientosRetiro", "EliminadoPor", "TEXT NULL");
+            await AddColumnIfNotExistsAsync(context, "SeguimientosRetiro", "FechaEliminacion", "TEXT NULL");
         }
         catch { }
     }

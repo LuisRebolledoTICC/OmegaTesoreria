@@ -51,7 +51,7 @@ const MainLayout: React.FC = () => {
       : tab === 'deudas'
       ? canAccessModule('deudas_consultar_propias') || canAccessModule('deudas_consultar_todos') || canAccessModule('deudas_consultar_detalle') || canAccessModule('deudas_actividades_crear') || canAccessModule('deudas_actividades_editar') || canAccessModule('deudas_actividades_asignar') || canAccessModule('deudas_pagos_registrar') || canAccessModule('deudas_pagos_revertir') || canAccessModule('deudas_pagos_historial') || canAccessModule('deudas_movimientos_bancarios')
       : tab === 'seguimientos'
-      ? canAccessModule('seguimientos_consultar') || canAccessModule('seguimientos_crear') || canAccessModule('seguimientos_sincronizar') || canAccessModule('seguimientos_vincular') || canAccessModule('seguimientos_pagos_registrar') || canAccessModule('seguimientos_asistencia_editar') || canAccessModule('seguimientos_cerrar')
+      ? canAccessModule('seguimientos_consultar') || canAccessModule('seguimientos_crear') || canAccessModule('seguimientos_sincronizar') || canAccessModule('seguimientos_vincular') || canAccessModule('seguimientos_pagos_registrar') || canAccessModule('seguimientos_asistencia_editar') || canAccessModule('seguimientos_cerrar') || canAccessModule('seguimientos_eliminar')
       : tab === 'eventos'
       ? canAccessModule('eventos_consultar') || canAccessModule('eventos_crear') || canAccessModule('eventos_editar') || canAccessModule('eventos_cancelar') || canAccessModule('eventos_eliminar')
       : canAccessModule(tab);

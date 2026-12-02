@@ -125,7 +125,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     canAccessModule('seguimientos_vincular') ||
     canAccessModule('seguimientos_pagos_registrar') ||
     canAccessModule('seguimientos_asistencia_editar') ||
-    canAccessModule('seguimientos_cerrar');
+    canAccessModule('seguimientos_cerrar') ||
+    canAccessModule('seguimientos_eliminar');
 
   const navItems = [
     { id: 'inicio' as ActiveTab, label: 'Inicio Omega', icon: Home, show: canAccessModule('inicio') },

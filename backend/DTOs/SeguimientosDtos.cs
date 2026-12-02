@@ -42,7 +42,8 @@ public record SeguimientoParticipanteDto(
     DateTime? FechaAsistencia,
     string? AsistenciaRegistradaPor,
     int? PosibleCoincidenciaParticipanteId,
-    string? PosibleCoincidenciaNombre
+    string? PosibleCoincidenciaNombre,
+    bool EsPosibleMarcaTemporal
 );
 
 public record SeguimientoPagoDto(
@@ -86,6 +87,10 @@ public record CreateSeguimientoRequest(
 public record UpdateSeguimientoRequest(
     string Nombre,
     string? GoogleSheetsUrl
+);
+
+public record CorregirNombreParticipanteRequest(
+    string NombreCompleto
 );
 
 public record SincronizarSeguimientoResultDto(

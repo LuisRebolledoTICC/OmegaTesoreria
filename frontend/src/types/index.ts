@@ -761,6 +761,7 @@ export interface SeguimientoParticipante {
   asistenciaRegistradaPor?: string | null;
   posibleCoincidenciaParticipanteId?: number | null;
   posibleCoincidenciaNombre?: string | null;
+  esPosibleMarcaTemporal?: boolean;
 }
 
 export interface SeguimientoPago {

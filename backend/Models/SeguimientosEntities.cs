@@ -18,6 +18,9 @@ public class SeguimientoRetiro
     public DateTime? UltimaSincronizacion { get; set; }
     public string? CerradoPor { get; set; }
     public DateTime? FechaCierre { get; set; }
+    public bool Eliminado { get; set; } = false;
+    public string? EliminadoPor { get; set; }
+    public DateTime? FechaEliminacion { get; set; }
 
     public ActividadDeuda? ActividadDeuda { get; set; }
     public ICollection<SeguimientoParticipante> Participantes { get; set; } = new List<SeguimientoParticipante>();

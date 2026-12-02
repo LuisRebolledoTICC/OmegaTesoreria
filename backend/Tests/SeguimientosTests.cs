@@ -14,23 +14,43 @@ namespace OmegaTesoreria.Api.Tests;
 
 public static class SeguimientosTests
 {
-    private static MemoryStream BuildExcelStream(params string[] nombres)
+    private static MemoryStream BuildExcelStream(params (string Nombres, string Paterno, string Materno)[] participantes)
     {
         var wb = new XLWorkbook();
-        var ws = wb.Worksheets.Add("Registro");
-        ws.Cell(1, 1).Value = "Nombre completo";
-        ws.Cell(1, 2).Value = "Teléfono";
-        ws.Cell(1, 3).Value = "Forma de pago";
-        ws.Cell(1, 4).Value = "Correo";
+        var ws = wb.Worksheets.Add("Respuestas");
+        ws.Cell(1, 1).Value = "Marca temporal";
+        ws.Cell(1, 2).Value = "Correo";
+        ws.Cell(1, 3).Value = "Teléfono";
+        ws.Cell(1, 4).Value = "Nombre(s)";
+        ws.Cell(1, 5).Value = "Apellido Paterno";
+        ws.Cell(1, 6).Value = "Apellido Materno";
+        ws.Cell(1, 7).Value = "Forma de pago";
 
-        for (int i = 0; i < nombres.Length; i++)
+        for (int i = 0; i < participantes.Length; i++)
         {
-            ws.Cell(i + 2, 1).Value = nombres[i];
-            ws.Cell(i + 2, 2).Value = "555-000-0000";
-            ws.Cell(i + 2, 3).Value = "Efectivo";
-            ws.Cell(i + 2, 4).Value = $"correo{i}@test.com";
+            ws.Cell(i + 2, 1).Value = $"1/12/2026 22:1{i}:30";
+            ws.Cell(i + 2, 2).Value = $"correo{i}@test.com";
+            ws.Cell(i + 2, 3).Value = "555-000-0000";
+            ws.Cell(i + 2, 4).Value = participantes[i].Nombres;
+            ws.Cell(i + 2, 5).Value = participantes[i].Paterno;
+            ws.Cell(i + 2, 6).Value = participantes[i].Materno;
+            ws.Cell(i + 2, 7).Value = "Efectivo";
         }
 
+        var ms = new MemoryStream();
+        wb.SaveAs(ms);
+        ms.Position = 0;
+        return ms;
+    }
+
+    private static MemoryStream BuildInvalidExcelStream()
+    {
+        var wb = new XLWorkbook();
+        var ws = wb.Worksheets.Add("Invalido");
+        ws.Cell(1, 1).Value = "Marca temporal";
+        ws.Cell(1, 2).Value = "Otro dato";
+        ws.Cell(2, 1).Value = "1/12/2026 22:15:30";
+        ws.Cell(2, 2).Value = "Valor";
         var ms = new MemoryStream();
         wb.SaveAs(ms);
         ms.Position = 0;
@@ -106,22 +126,27 @@ public static class SeguimientosTests
                 throw new Exception($"Esperado 3 usuarios Omega y cuota 500, obtenido {det.Resumen.ParticipantesOmega} y {det.Resumen.Cuota}");
         });
 
-        await AssertAsync("2. Sincronizar Excel extrae solo nombres y no duplica al reejecutar", async () =>
+        await AssertAsync("2. Sincronizar Excel lee solo D+E+F desde fila 2, ignora Marca temporal/fila 1 y no duplica", async () =>
         {
-            using var excel1 = BuildExcelStream("Juan Perez", "Carlos Externo", "Ana Externa");
+            using var excel1 = BuildExcelStream(
+                ("Juan", "Perez", ""),
+                ("Carlos", "Externo", ""),
+                ("Ana", "Externa", "Gómez"));
             var res1 = await seguimientosService.SincronizarExcelAsync(seguimientoId, excel1, admin.UserName);
             if (res1.AgregadosNuevos != 3 || res1.PosiblesCoincidenciasDetectadas < 1)
                 throw new Exception($"Resultado inesperado sync 1: agregados={res1.AgregadosNuevos}, coincidencias={res1.PosiblesCoincidenciasDetectadas}");
 
-            // Segunda sincronización con mismo contenido + uno faltante ("Ana Externa" ya no está): no duplica ni elimina
-            using var excel2 = BuildExcelStream("Juan Perez", "Carlos Externo");
+            // Segunda sincronización con mismo contenido + uno faltante ("Ana Externa Gómez" ya no está): no duplica ni elimina
+            using var excel2 = BuildExcelStream(("Juan", "Perez", ""), ("Carlos", "Externo", ""));
             var res2 = await seguimientosService.SincronizarExcelAsync(seguimientoId, excel2, admin.UserName);
             if (res2.AgregadosNuevos != 0 || res2.YaExistentesOmitidos != 2)
                 throw new Exception($"Resultado inesperado sync 2: agregados={res2.AgregadosNuevos}, omitidos={res2.YaExistentesOmitidos}");
 
             var det = await seguimientosService.GetSeguimientoDetalleAsync(seguimientoId);
-            if (!det.Participantes.Any(p => p.NombreCompleto == "Ana Externa"))
-                throw new Exception("No debió eliminarse Ana Externa al desaparecer del Excel.");
+            if (det.Participantes.Any(p => p.NombreCompleto.Contains("Marca temporal") || p.NombreCompleto.Contains("2026 22:1")))
+                throw new Exception("Se importó la columna Marca temporal o la fila 1 como participante.");
+            if (!det.Participantes.Any(p => p.NombreCompleto == "Ana Externa Gómez"))
+                throw new Exception("No debió eliminarse Ana Externa Gómez al desaparecer del Excel.");
         });
 
         await AssertAsync("3. Relacionar participante de Excel con usuario Omega unifica en una sola persona", async () =>
@@ -142,7 +167,7 @@ public static class SeguimientosTests
                 throw new Exception("No se conservó la relación con Excel.");
 
             // Resincronizar no debe volver a agregar a "Juan Perez"
-            using var excel3 = BuildExcelStream("Juan Perez");
+            using var excel3 = BuildExcelStream(("Juan", "Perez", ""));
             var res3 = await seguimientosService.SincronizarExcelAsync(seguimientoId, excel3, admin.UserName);
             if (res3.AgregadosNuevos != 0)
                 throw new Exception("La sincronización volvió a duplicar al participante ya vinculado.");
@@ -197,7 +222,7 @@ public static class SeguimientosTests
             var det = await seguimientosService.GetSeguimientoDetalleAsync(seguimientoId);
             var omJuan = det.Participantes.First(p => p.UsuarioId == juan.Id); // ya pagó
             var omMaria = det.Participantes.First(p => p.UsuarioId == maria.Id); // sin pago
-            var extAna = det.Participantes.First(p => !p.EsOmega && p.NombreCompleto == "Ana Externa"); // sin pago
+            var extAna = det.Participantes.First(p => !p.EsOmega && p.NombreCompleto == "Ana Externa Gómez"); // sin pago
 
             // María (sin pago) -> NO_ASISTIO debe resolver su deuda en Deudas sin mover cajas
             await seguimientosService.CambiarAsistenciaAsync(
@@ -246,6 +271,72 @@ public static class SeguimientosTests
             var cerrado = await seguimientosService.CerrarSeguimientoAsync(seguimientoId, admin.UserName);
             if (cerrado.Resumen.Estado != "CERRADO")
                 throw new Exception("El seguimiento debió cerrarse al no tener pendientes.");
+        });
+
+        await AssertAsync("8. Rechazar Excel sin columnas D/E/F y corregir manualmente registro con marca temporal", async () =>
+        {
+            await seguimientosService.ReabrirSeguimientoAsync(seguimientoId, admin.UserName);
+
+            using var invalid = BuildInvalidExcelStream();
+            bool rechazoInvalido = false;
+            try
+            {
+                await seguimientosService.SincronizarExcelAsync(seguimientoId, invalid, admin.UserName);
+            }
+            catch (InvalidOperationException)
+            {
+                rechazoInvalido = true;
+            }
+            if (!rechazoInvalido)
+                throw new Exception("Debió rechazar un archivo sin columnas D/E/F.");
+
+            // Simular registro previo mal importado con marca temporal
+            var malImportado = new SeguimientoParticipante
+            {
+                SeguimientoRetiroId = seguimientoId,
+                NombreExcel = "1/12/2026 22:15:30",
+                NombreNormalizado = "1/12/2026 22:15:30",
+                Origen = "EXCEL_EXTERNO",
+                EstadoAsistencia = "PENDIENTE",
+                FechaRegistro = DateTime.UtcNow
+            };
+            context.SeguimientoParticipantes.Add(malImportado);
+            await context.SaveChangesAsync();
+
+            var detConFlag = await seguimientosService.GetSeguimientoDetalleAsync(seguimientoId);
+            var flagged = detConFlag.Participantes.First(p => p.Id == malImportado.Id);
+            if (!flagged.EsPosibleMarcaTemporal)
+                throw new Exception("Debió marcar EsPosibleMarcaTemporal = true.");
+
+            var detCorregido = await seguimientosService.CorregirNombreParticipanteAsync(
+                seguimientoId, malImportado.Id, new CorregirNombreParticipanteRequest("Lucía Méndez Torres"), admin.UserName);
+            var yaCorregido = detCorregido.Participantes.First(p => p.Id == malImportado.Id);
+            if (yaCorregido.NombreCompleto != "Lucía Méndez Torres" || yaCorregido.EsPosibleMarcaTemporal)
+                throw new Exception("No se corrigió el nombre correctamente.");
+        });
+
+        await AssertAsync("9. Eliminar retiro sin alterar Deudas, Cajas, Usuarios ni movimientos financieros", async () =>
+        {
+            var saldoEfAntes = (await context.Cajas.FirstAsync(c => c.Id == cajaEfectivo.Id)).SaldoActual;
+            var saldoTrAntes = (await context.Cajas.FirstAsync(c => c.Id == cajaTransf.Id)).SaldoActual;
+            var opsAntes = await context.Operaciones.CountAsync();
+            var deudasActAntes = await context.ActividadesDeuda.CountAsync();
+            var pagosDeudaAntes = await context.HistorialPagosDeuda.CountAsync();
+
+            await seguimientosService.EliminarSeguimientoAsync(seguimientoId, admin.UserName);
+
+            var listaActiva = await seguimientosService.GetSeguimientosAsync();
+            if (listaActiva.Any(s => s.Id == seguimientoId))
+                throw new Exception("El retiro eliminado no debe aparecer en el listado activo.");
+
+            if ((await context.Cajas.FirstAsync(c => c.Id == cajaEfectivo.Id)).SaldoActual != saldoEfAntes ||
+                (await context.Cajas.FirstAsync(c => c.Id == cajaTransf.Id)).SaldoActual != saldoTrAntes)
+                throw new Exception("Eliminar el retiro modificó el saldo de las cajas.");
+
+            if (await context.Operaciones.CountAsync() != opsAntes ||
+                await context.ActividadesDeuda.CountAsync() != deudasActAntes ||
+                await context.HistorialPagosDeuda.CountAsync() != pagosDeudaAntes)
+                throw new Exception("Eliminar el retiro alteró operaciones o registros de Deudas.");
         });
 
         Console.WriteLine("==================================================");

@@ -56,4 +56,5 @@ public static class Permissions
     public const string SeguimientosPagosRegistrar = "seguimientos_pagos_registrar";
     public const string SeguimientosAsistenciaEditar = "seguimientos_asistencia_editar";
     public const string SeguimientosCerrar = "seguimientos_cerrar";
+    public const string SeguimientosEliminar = "seguimientos_eliminar";
 }

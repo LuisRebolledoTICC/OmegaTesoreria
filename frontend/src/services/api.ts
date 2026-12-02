@@ -1321,5 +1321,26 @@ export const api = {
       headers: getHeaders(),
     });
     return handleResponse<SeguimientoDetalle>(res);
+  },
+
+  async corregirNombreParticipante(
+    seguimientoId: number,
+    participanteId: number,
+    nombreCompleto: string
+  ): Promise<SeguimientoDetalle> {
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos/${seguimientoId}/participantes/${participanteId}/nombre`, {
+      method: 'PUT',
+      headers: getHeaders(),
+      body: JSON.stringify({ nombreCompleto }),
+    });
+    return handleResponse<SeguimientoDetalle>(res);
+  },
+
+  async eliminarSeguimiento(id: number): Promise<void> {
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos/${id}`, {
+      method: 'DELETE',
+      headers: getHeaders(),
+    });
+    await handleResponse(res);
   }
 };

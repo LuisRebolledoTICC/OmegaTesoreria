@@ -293,4 +293,42 @@ public class SeguimientosController : ControllerBase
             return NotFound(new { message = ex.Message });
         }
     }
+
+    // PUT: api/seguimientos/{id}/participantes/{participanteId}/nombre
+    [HttpPut("{id}/participantes/{participanteId}/nombre")]
+    public async Task<IActionResult> CorregirNombre(int id, int participanteId, [FromBody] CorregirNombreParticipanteRequest request)
+    {
+        if (!await HasAnyPermissionAsync(Permissions.SeguimientosCrear, Permissions.SeguimientosSincronizar, Permissions.SeguimientosVincular))
+            return Forbid();
+        try
+        {
+            var data = await _seguimientosService.CorregirNombreParticipanteAsync(id, participanteId, request, GetUserName());
+            return Ok(data);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    // DELETE: api/seguimientos/{id}
+    [HttpDelete("{id}")]
+    public async Task<IActionResult> Delete(int id)
+    {
+        if (!await HasAnyPermissionAsync(Permissions.SeguimientosEliminar, Permissions.SeguimientosCrear))
+            return Forbid();
+        try
+        {
+            await _seguimientosService.EliminarSeguimientoAsync(id, GetUserName());
+            return Ok(new { message = "Retiro eliminado correctamente. Los movimientos en Cajas y Deudas permanecen intactos." });
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+    }
 }

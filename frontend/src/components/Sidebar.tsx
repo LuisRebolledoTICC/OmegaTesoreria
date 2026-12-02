@@ -17,7 +17,8 @@ import {
   Calendar,
   X,
   UserCog,
-  ChevronUp
+  ChevronUp,
+  ClipboardCheck
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { PerfilModal } from './PerfilModal';
@@ -27,6 +28,7 @@ export type ActiveTab =
   | 'inicio'
   | 'dashboard'
   | 'deudas'
+  | 'seguimientos'
   | 'eventos'
   | 'ventas'
   | 'cajas'
@@ -116,10 +118,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
     canAccessModule('eventos_cancelar') ||
     canAccessModule('eventos_eliminar');
 
+  const canSeeSeguimientos =
+    canAccessModule('seguimientos_consultar') ||
+    canAccessModule('seguimientos_crear') ||
+    canAccessModule('seguimientos_sincronizar') ||
+    canAccessModule('seguimientos_vincular') ||
+    canAccessModule('seguimientos_pagos_registrar') ||
+    canAccessModule('seguimientos_asistencia_editar') ||
+    canAccessModule('seguimientos_cerrar');
+
   const navItems = [
     { id: 'inicio' as ActiveTab, label: 'Inicio Omega', icon: Home, show: canAccessModule('inicio') },
     { id: 'dashboard' as ActiveTab, label: 'Dashboard', icon: LayoutDashboard, show: canAccessModule('dashboard') },
     { id: 'deudas' as ActiveTab, label: 'Deudas', icon: Receipt, show: canSeeDeudas },
+    { id: 'seguimientos' as ActiveTab, label: 'Retiros y Asist.', icon: ClipboardCheck, show: canSeeSeguimientos },
     { id: 'eventos' as ActiveTab, label: 'Eventos', icon: Calendar, show: canSeeEventos },
     { id: 'ventas' as ActiveTab, label: 'Ventas y Pedidos', icon: ShoppingBag, show: canAccessModule('ventas') },
     { id: 'cajas' as ActiveTab, label: 'Cajas de Tesorería', icon: Wallet, show: canAccessModule('cajas') },

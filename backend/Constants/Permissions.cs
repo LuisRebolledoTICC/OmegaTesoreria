@@ -47,4 +47,13 @@ public static class Permissions
     public const string EventosEditar = "eventos_editar";
     public const string EventosCancelar = "eventos_cancelar";
     public const string EventosEliminar = "eventos_eliminar";
+
+    // ── Seguimiento de Retiros y Actividades: permisos ─────────────────────────
+    public const string SeguimientosConsultar = "seguimientos_consultar";
+    public const string SeguimientosCrear = "seguimientos_crear";
+    public const string SeguimientosSincronizar = "seguimientos_sincronizar";
+    public const string SeguimientosVincular = "seguimientos_vincular";
+    public const string SeguimientosPagosRegistrar = "seguimientos_pagos_registrar";
+    public const string SeguimientosAsistenciaEditar = "seguimientos_asistencia_editar";
+    public const string SeguimientosCerrar = "seguimientos_cerrar";
 }

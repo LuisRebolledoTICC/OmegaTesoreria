@@ -51,6 +51,12 @@ public class AppDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<AjusteDeuda> AjustesDeuda => Set<AjusteDeuda>();
     public DbSet<EventoOmega> EventosOmega => Set<EventoOmega>();
 
+    // Módulo Seguimiento de Retiros y Actividades
+    public DbSet<SeguimientoRetiro> SeguimientosRetiro => Set<SeguimientoRetiro>();
+    public DbSet<SeguimientoParticipante> SeguimientoParticipantes => Set<SeguimientoParticipante>();
+    public DbSet<SeguimientoRetiroPago> SeguimientoRetiroPagos => Set<SeguimientoRetiroPago>();
+    public DbSet<SeguimientoRetiroHistorial> SeguimientoRetiroHistorial => Set<SeguimientoRetiroHistorial>();
+
     // Persistencia de claves criptográficas de ASP.NET Core Data Protection
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -428,5 +434,62 @@ public class AppDbContext : DbContext, IDataProtectionKeyContext
 
         modelBuilder.Entity<EventoOmega>().HasIndex(e => e.FechaHora);
         modelBuilder.Entity<EventoOmega>().HasIndex(e => e.Estado);
+
+        // ========== Relaciones Seguimiento de Retiros y Actividades ==========
+        modelBuilder.Entity<SeguimientoRetiro>()
+            .HasOne(s => s.ActividadDeuda)
+            .WithMany()
+            .HasForeignKey(s => s.ActividadDeudaId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<SeguimientoRetiro>()
+            .HasMany(s => s.Participantes)
+            .WithOne(p => p.SeguimientoRetiro)
+            .HasForeignKey(p => p.SeguimientoRetiroId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<SeguimientoRetiro>()
+            .HasMany(s => s.Pagos)
+            .WithOne(p => p.SeguimientoRetiro)
+            .HasForeignKey(p => p.SeguimientoRetiroId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<SeguimientoRetiro>()
+            .HasMany(s => s.Historial)
+            .WithOne(h => h.SeguimientoRetiro)
+            .HasForeignKey(h => h.SeguimientoRetiroId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<SeguimientoParticipante>()
+            .HasOne(p => p.Usuario)
+            .WithMany()
+            .HasForeignKey(p => p.UsuarioId)
+            .OnDelete(DeleteBehavior.SetNull);
+
+        modelBuilder.Entity<SeguimientoParticipante>()
+            .HasOne(p => p.AsignacionActividadDeuda)
+            .WithMany()
+            .HasForeignKey(p => p.AsignacionActividadDeudaId)
+            .OnDelete(DeleteBehavior.SetNull);
+
+        modelBuilder.Entity<SeguimientoParticipante>()
+            .HasMany(p => p.Pagos)
+            .WithOne(pg => pg.Participante)
+            .HasForeignKey(pg => pg.ParticipanteId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<SeguimientoParticipante>()
+            .HasIndex(p => new { p.SeguimientoRetiroId, p.UsuarioId });
+        modelBuilder.Entity<SeguimientoParticipante>()
+            .HasIndex(p => new { p.SeguimientoRetiroId, p.NombreNormalizado });
+
+        modelBuilder.Entity<SeguimientoRetiroPago>()
+            .HasOne(pg => pg.Caja)
+            .WithMany()
+            .HasForeignKey(pg => pg.CajaId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<SeguimientoRetiroPago>()
+            .HasIndex(pg => pg.IdempotencyKey);
     }
 }

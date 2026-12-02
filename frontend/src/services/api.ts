@@ -35,7 +35,11 @@ import {
   HistorialPagoDeuda,
   AjusteDeuda,
   EventoOmega,
-  ReporteGeneralPeriodo
+  ReporteGeneralPeriodo,
+  SeguimientoResumen,
+  SeguimientoDetalle,
+  SincronizarSeguimientoResult,
+  ActividadDeudaSelectorItem
 } from '../types';
 
 // Detect host for optional VITE_API_URL, Vite Dev (LAN/Localhost) and Embedded Production mode (Render)
@@ -1199,5 +1203,123 @@ export const api = {
       headers: getHeaders(),
     });
     return handleResponse<ReporteGeneralPeriodo>(res);
+  },
+
+  // Seguimiento de Retiros y Actividades
+  async getSeguimientos(): Promise<SeguimientoResumen[]> {
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos`, { headers: getHeaders() });
+    return handleResponse<SeguimientoResumen[]>(res);
+  },
+
+  async getActividadesDeudaParaSeguimiento(): Promise<ActividadDeudaSelectorItem[]> {
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos/actividades-deuda`, { headers: getHeaders() });
+    return handleResponse<ActividadDeudaSelectorItem[]>(res);
+  },
+
+  async getSeguimientoDetalle(id: number): Promise<SeguimientoDetalle> {
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos/${id}`, { headers: getHeaders() });
+    return handleResponse<SeguimientoDetalle>(res);
+  },
+
+  async createSeguimiento(data: {
+    nombre: string;
+    actividadDeudaId: number;
+    googleSheetsUrl?: string;
+  }): Promise<SeguimientoDetalle> {
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(data),
+    });
+    return handleResponse<SeguimientoDetalle>(res);
+  },
+
+  async updateSeguimiento(id: number, data: { nombre: string; googleSheetsUrl?: string }): Promise<SeguimientoResumen> {
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos/${id}`, {
+      method: 'PUT',
+      headers: getHeaders(),
+      body: JSON.stringify(data),
+    });
+    return handleResponse<SeguimientoResumen>(res);
+  },
+
+  async sincronizarSeguimiento(id: number, archivo?: File): Promise<SincronizarSeguimientoResult> {
+    if (archivo) {
+      const formData = new FormData();
+      formData.append('archivo', archivo, archivo.name);
+      const res = await apiFetch(`${API_BASE_URL}/seguimientos/${id}/sincronizar`, {
+        method: 'POST',
+        headers: getHeaders(false),
+        body: formData,
+      });
+      return handleResponse<SincronizarSeguimientoResult>(res);
+    }
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos/${id}/sincronizar`, {
+      method: 'POST',
+      headers: getHeaders(false),
+    });
+    return handleResponse<SincronizarSeguimientoResult>(res);
+  },
+
+  async relacionarParticipanteOmega(
+    seguimientoId: number,
+    participanteExternoId: number,
+    participanteOmegaId: number
+  ): Promise<SeguimientoDetalle> {
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos/${seguimientoId}/relacionar`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify({ participanteExternoId, participanteOmegaId }),
+    });
+    return handleResponse<SeguimientoDetalle>(res);
+  },
+
+  async registrarPagoSeguimiento(
+    seguimientoId: number,
+    participanteId: number,
+    data: {
+      importe?: number;
+      formaPago: 'EFECTIVO' | 'TRANSFERENCIA';
+      cajaId: number;
+      fechaPago?: string;
+      idempotencyKey?: string;
+    }
+  ): Promise<SeguimientoDetalle> {
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos/${seguimientoId}/participantes/${participanteId}/pagos`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(data),
+    });
+    return handleResponse<SeguimientoDetalle>(res);
+  },
+
+  async cambiarAsistenciaSeguimiento(
+    seguimientoId: number,
+    participanteId: number,
+    estadoAsistencia: 'PENDIENTE' | 'ASISTIO' | 'NO_ASISTIO',
+    motivo?: string
+  ): Promise<SeguimientoDetalle> {
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos/${seguimientoId}/participantes/${participanteId}/asistencia`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify({ estadoAsistencia, motivo }),
+    });
+    return handleResponse<SeguimientoDetalle>(res);
+  },
+
+  async cerrarSeguimiento(id: number): Promise<SeguimientoDetalle> {
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos/${id}/cerrar`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    return handleResponse<SeguimientoDetalle>(res);
+  },
+
+  async reabrirSeguimiento(id: number): Promise<SeguimientoDetalle> {
+    const res = await apiFetch(`${API_BASE_URL}/seguimientos/${id}/reabrir`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    return handleResponse<SeguimientoDetalle>(res);
   }
 };

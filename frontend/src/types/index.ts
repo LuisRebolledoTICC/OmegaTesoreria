@@ -715,3 +715,99 @@ export interface ReporteGeneralPeriodo {
   };
   conclusiones: string[];
 }
+
+// ─── Módulo Seguimiento de Retiros y Actividades ──────────────────────────────
+
+export interface SeguimientoResumen {
+  id: number;
+  nombre: string;
+  actividadDeudaId: number;
+  actividadDeudaNombre: string;
+  cuota: number;
+  googleSheetsUrl?: string | null;
+  estado: 'ABIERTO' | 'CERRADO';
+  creadoPor: string;
+  fechaCreacion: string;
+  ultimaSincronizacion?: string | null;
+  cerradoPor?: string | null;
+  fechaCierre?: string | null;
+  totalParticipantes: number;
+  participantesOmega: number;
+  participantesExternos: number;
+  totalPagosRegistrados: number;
+  totalPendientePago: number;
+  asistentes: number;
+  noAsistentes: number;
+  asistenciasPendientes: number;
+}
+
+export interface SeguimientoParticipante {
+  id: number;
+  seguimientoRetiroId: number;
+  nombreCompleto: string;
+  nombreExcel?: string | null;
+  usuarioId?: number | null;
+  usuarioNombre?: string | null;
+  asignacionActividadDeudaId?: number | null;
+  origen: 'OMEGA' | 'EXCEL_EXTERNO' | 'OMEGA_VINCULADO';
+  esOmega: boolean;
+  cuota: number;
+  totalPagado: number;
+  totalAjustado: number;
+  saldoPendiente: number;
+  estadoPago: 'PAGADO' | 'PARCIAL' | 'PENDIENTE' | 'NO_APLICA' | 'PAGADO_NO_ASISTIO';
+  estadoAsistencia: 'PENDIENTE' | 'ASISTIO' | 'NO_ASISTIO';
+  fechaAsistencia?: string | null;
+  asistenciaRegistradaPor?: string | null;
+  posibleCoincidenciaParticipanteId?: number | null;
+  posibleCoincidenciaNombre?: string | null;
+}
+
+export interface SeguimientoPago {
+  id: number;
+  participanteId: number;
+  participanteNombre: string;
+  esExterno: boolean;
+  importe: number;
+  formaPago: 'EFECTIVO' | 'TRANSFERENCIA';
+  cajaId: number;
+  cajaNombre: string;
+  fechaPago: string;
+  registradoPor: string;
+  operacionTesoreriaId: number;
+  historialPagoDeudaId?: number | null;
+  estado: string;
+}
+
+export interface SeguimientoHistorial {
+  id: number;
+  participanteId?: number | null;
+  tipoEvento: string;
+  descripcion: string;
+  usuarioNombre: string;
+  fechaEvento: string;
+}
+
+export interface SeguimientoDetalle {
+  resumen: SeguimientoResumen;
+  participantes: SeguimientoParticipante[];
+  pagos: SeguimientoPago[];
+  historial: SeguimientoHistorial[];
+}
+
+export interface SincronizarSeguimientoResult {
+  totalLeidosExcel: number;
+  agregadosNuevos: number;
+  yaExistentesOmitidos: number;
+  posiblesCoincidenciasDetectadas: number;
+  fechaSincronizacion: string;
+  mensaje: string;
+}
+
+export interface ActividadDeudaSelectorItem {
+  id: number;
+  nombre: string;
+  importe: number;
+  fechaActividad: string;
+  descripcion?: string | null;
+}

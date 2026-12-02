@@ -8,6 +8,7 @@ import { LoginView } from './pages/LoginView';
 import { InicioView } from './pages/InicioView';
 import { DashboardView } from './pages/DashboardView';
 import { DeudasView } from './pages/DeudasView';
+import { SeguimientosView } from './pages/SeguimientosView';
 import { EventosView } from './pages/EventosView';
 import { CajasView } from './pages/CajasView';
 import { ConteoEfectivoView } from './pages/ConteoEfectivoView';
@@ -27,6 +28,7 @@ const ORDERED_TABS: ActiveTab[] = [
   'inicio',
   'dashboard',
   'deudas',
+  'seguimientos',
   'eventos',
   'ventas',
   'cajas',
@@ -48,6 +50,8 @@ const MainLayout: React.FC = () => {
       ? canAccessModule('presupuestos') || canAccessModule('presupuestos_ver_todos') || canAccessModule('presupuestos_administrar') || canAccessModule('presupuestos_consultar_mi_area') || canAccessModule('presupuestos_consultar_todos')
       : tab === 'deudas'
       ? canAccessModule('deudas_consultar_propias') || canAccessModule('deudas_consultar_todos') || canAccessModule('deudas_consultar_detalle') || canAccessModule('deudas_actividades_crear') || canAccessModule('deudas_actividades_editar') || canAccessModule('deudas_actividades_asignar') || canAccessModule('deudas_pagos_registrar') || canAccessModule('deudas_pagos_revertir') || canAccessModule('deudas_pagos_historial') || canAccessModule('deudas_movimientos_bancarios')
+      : tab === 'seguimientos'
+      ? canAccessModule('seguimientos_consultar') || canAccessModule('seguimientos_crear') || canAccessModule('seguimientos_sincronizar') || canAccessModule('seguimientos_vincular') || canAccessModule('seguimientos_pagos_registrar') || canAccessModule('seguimientos_asistencia_editar') || canAccessModule('seguimientos_cerrar')
       : tab === 'eventos'
       ? canAccessModule('eventos_consultar') || canAccessModule('eventos_crear') || canAccessModule('eventos_editar') || canAccessModule('eventos_cancelar') || canAccessModule('eventos_eliminar')
       : canAccessModule(tab);
@@ -152,6 +156,7 @@ const MainLayout: React.FC = () => {
     inicio: 'Inicio de Grupo Omega',
     dashboard: 'Panel General de Tesorería',
     deudas: 'Módulo de Deudas y Actividades',
+    seguimientos: 'Seguimiento de Retiros y Actividades',
     eventos: 'Eventos de Omega',
     ventas: 'Ventas y Pedidos',
     cajas: 'Administración de Cajas',
@@ -302,6 +307,13 @@ const MainLayout: React.FC = () => {
 
           {currentTab === 'deudas' && canAccessTab('deudas') && (
             <DeudasView
+              cajas={cajas}
+              onBalanceChanged={loadData}
+            />
+          )}
+
+          {currentTab === 'seguimientos' && canAccessTab('seguimientos') && (
+            <SeguimientosView
               cajas={cajas}
               onBalanceChanged={loadData}
             />

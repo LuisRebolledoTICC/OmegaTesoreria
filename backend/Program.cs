@@ -46,6 +46,12 @@ if (args.Contains("--test-evidencias-r2"))
     Environment.Exit(code);
 }
 
+if (args.Contains("--test-seguimientos"))
+{
+    var code = await OmegaTesoreria.Api.Tests.SeguimientosTests.RunAllTestsAsync();
+    Environment.Exit(code);
+}
+
 // Soporte para despliegue en web pública (Render, Railway, Fly.io, etc.)
 var port = Environment.GetEnvironmentVariable("PORT");
 if (!string.IsNullOrEmpty(port))
@@ -132,6 +138,7 @@ else
 }
 
 // 2. Dependency Injection
+builder.Services.AddHttpClient();
 builder.Services.AddSingleton<IR2StorageService, R2StorageService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<ITesoreriaService, TesoreriaService>();
@@ -139,6 +146,7 @@ builder.Services.AddScoped<IVentasService, VentasService>();
 builder.Services.AddScoped<IPresupuestosService, PresupuestosService>();
 builder.Services.AddScoped<IDeudasEventosService, DeudasEventosService>();
 builder.Services.AddScoped<IReportesPeriodoService, ReportesPeriodoService>();
+builder.Services.AddScoped<ISeguimientosService, SeguimientosService>();
 
 // 3. JWT Authentication
 var jwtKey = builder.Configuration["Jwt:Key"]

@@ -21,6 +21,7 @@ public static class DbInitializer
             await EnsureSqliteUsuarioRolesTableAsync(context);
             await EnsureSqlitePresupuestosTablesAsync(context);
             await EnsureSqliteDeudasEventosTablesAsync(context);
+            await EnsureSqliteSeguimientosTablesAsync(context);
         }
         else
         {
@@ -77,7 +78,9 @@ public static class DbInitializer
                 "deudas_consultar_propias", "deudas_consultar_todos", "deudas_consultar_detalle",
                 "deudas_actividades_crear", "deudas_actividades_editar", "deudas_actividades_asignar",
                 "deudas_pagos_registrar", "deudas_pagos_revertir", "deudas_pagos_historial", "deudas_movimientos_bancarios",
-                "eventos_consultar", "eventos_crear", "eventos_editar", "eventos_cancelar", "eventos_eliminar"
+                "eventos_consultar", "eventos_crear", "eventos_editar", "eventos_cancelar", "eventos_eliminar",
+                "seguimientos_consultar", "seguimientos_crear", "seguimientos_sincronizar", "seguimientos_vincular",
+                "seguimientos_pagos_registrar", "seguimientos_asistencia_editar", "seguimientos_cerrar"
             };
             var tesoreroExtras = new[]
             {
@@ -97,7 +100,9 @@ public static class DbInitializer
                 "deudas_consultar_propias", "deudas_consultar_todos", "deudas_consultar_detalle",
                 "deudas_actividades_crear", "deudas_actividades_editar", "deudas_actividades_asignar",
                 "deudas_pagos_registrar", "deudas_pagos_revertir", "deudas_pagos_historial", "deudas_movimientos_bancarios",
-                "eventos_consultar", "eventos_crear", "eventos_editar", "eventos_cancelar"
+                "eventos_consultar", "eventos_crear", "eventos_editar", "eventos_cancelar",
+                "seguimientos_consultar", "seguimientos_crear", "seguimientos_sincronizar", "seguimientos_vincular",
+                "seguimientos_pagos_registrar", "seguimientos_asistencia_editar", "seguimientos_cerrar"
             };
             var omegaExtras = new[]
             {
@@ -774,6 +779,80 @@ public static class DbInitializer
                 CanceladoPor TEXT NULL,
                 FechaCancelacion TEXT NULL,
                 MotivoCancelacion TEXT NULL
+            );"
+        };
+
+        try
+        {
+            foreach (var sql in statements)
+            {
+                await context.Database.ExecuteSqlRawAsync(sql);
+            }
+        }
+        catch { }
+    }
+
+    private static async Task EnsureSqliteSeguimientosTablesAsync(AppDbContext context)
+    {
+        var statements = new[]
+        {
+            @"CREATE TABLE IF NOT EXISTS SeguimientosRetiro (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                Nombre TEXT NOT NULL,
+                ActividadDeudaId INTEGER NOT NULL REFERENCES ActividadesDeuda(Id) ON DELETE RESTRICT,
+                GoogleSheetsUrl TEXT NULL,
+                Estado TEXT NOT NULL DEFAULT 'ABIERTO',
+                CreadoPor TEXT NOT NULL,
+                FechaCreacion TEXT NOT NULL,
+                UltimaSincronizacion TEXT NULL,
+                CerradoPor TEXT NULL,
+                FechaCierre TEXT NULL
+            );",
+            @"CREATE TABLE IF NOT EXISTS SeguimientoParticipantes (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                SeguimientoRetiroId INTEGER NOT NULL REFERENCES SeguimientosRetiro(Id) ON DELETE CASCADE,
+                UsuarioId INTEGER NULL REFERENCES Users(Id) ON DELETE SET NULL,
+                AsignacionActividadDeudaId INTEGER NULL REFERENCES AsignacionesActividadDeuda(Id) ON DELETE SET NULL,
+                NombreExcel TEXT NULL,
+                NombreNormalizado TEXT NOT NULL,
+                Origen TEXT NOT NULL DEFAULT 'OMEGA',
+                EstadoAsistencia TEXT NOT NULL DEFAULT 'PENDIENTE',
+                FechaAsistencia TEXT NULL,
+                AsistenciaRegistradaPor TEXT NULL,
+                FechaRegistro TEXT NOT NULL,
+                FechaVinculacion TEXT NULL,
+                VinculadoPor TEXT NULL
+            );",
+            @"CREATE INDEX IF NOT EXISTS IX_SeguimientoParticipantes_SeguimientoRetiroId_UsuarioId ON SeguimientoParticipantes(SeguimientoRetiroId, UsuarioId);",
+            @"CREATE INDEX IF NOT EXISTS IX_SeguimientoParticipantes_SeguimientoRetiroId_NombreNormalizado ON SeguimientoParticipantes(SeguimientoRetiroId, NombreNormalizado);",
+            @"CREATE TABLE IF NOT EXISTS SeguimientoRetiroPagos (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                SeguimientoRetiroId INTEGER NOT NULL REFERENCES SeguimientosRetiro(Id) ON DELETE CASCADE,
+                ParticipanteId INTEGER NOT NULL REFERENCES SeguimientoParticipantes(Id) ON DELETE CASCADE,
+                Importe REAL NOT NULL,
+                FormaPago TEXT NOT NULL,
+                CajaId INTEGER NOT NULL REFERENCES Cajas(Id) ON DELETE RESTRICT,
+                CajaNombre TEXT NOT NULL DEFAULT '',
+                FechaPago TEXT NOT NULL,
+                RegistradoPor TEXT NOT NULL,
+                UsuarioRegistroId INTEGER NOT NULL,
+                OperacionTesoreriaId INTEGER NOT NULL,
+                HistorialPagoDeudaId INTEGER NULL,
+                EsExterno INTEGER NOT NULL DEFAULT 0,
+                Estado TEXT NOT NULL DEFAULT 'CONFIRMADO',
+                IdempotencyKey TEXT NULL,
+                FechaRegistro TEXT NOT NULL
+            );",
+            @"CREATE INDEX IF NOT EXISTS IX_SeguimientoRetiroPagos_IdempotencyKey ON SeguimientoRetiroPagos(IdempotencyKey);",
+            @"CREATE TABLE IF NOT EXISTS SeguimientoRetiroHistorial (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                SeguimientoRetiroId INTEGER NOT NULL REFERENCES SeguimientosRetiro(Id) ON DELETE CASCADE,
+                ParticipanteId INTEGER NULL,
+                TipoEvento TEXT NOT NULL,
+                Descripcion TEXT NOT NULL,
+                DetalleJson TEXT NULL,
+                UsuarioNombre TEXT NOT NULL,
+                FechaEvento TEXT NOT NULL
             );"
         };
 

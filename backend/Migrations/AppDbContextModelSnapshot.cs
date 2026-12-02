@@ -1246,6 +1246,220 @@ namespace backend.Migrations
                     b.ToTable("RolesPersonalizados");
                 });
 
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.SeguimientoParticipante", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("AsignacionActividadDeudaId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("AsistenciaRegistradaPor")
+                        .HasColumnType("text");
+
+                    b.Property<string>("EstadoAsistencia")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("FechaAsistencia")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("FechaRegistro")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaVinculacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("NombreExcel")
+                        .HasColumnType("text");
+
+                    b.Property<string>("NombreNormalizado")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Origen")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("SeguimientoRetiroId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("UsuarioId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("VinculadoPor")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AsignacionActividadDeudaId");
+
+                    b.HasIndex("UsuarioId");
+
+                    b.HasIndex("SeguimientoRetiroId", "NombreNormalizado");
+
+                    b.HasIndex("SeguimientoRetiroId", "UsuarioId");
+
+                    b.ToTable("SeguimientoParticipantes");
+                });
+
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.SeguimientoRetiro", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ActividadDeudaId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CerradoPor")
+                        .HasColumnType("text");
+
+                    b.Property<string>("CreadoPor")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Estado")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("FechaCierre")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("FechaCreacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("GoogleSheetsUrl")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("UltimaSincronizacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActividadDeudaId");
+
+                    b.ToTable("SeguimientosRetiro");
+                });
+
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.SeguimientoRetiroHistorial", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Descripcion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("DetalleJson")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("FechaEvento")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("ParticipanteId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SeguimientoRetiroId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TipoEvento")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("UsuarioNombre")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SeguimientoRetiroId");
+
+                    b.ToTable("SeguimientoRetiroHistorial");
+                });
+
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.SeguimientoRetiroPago", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("CajaId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CajaNombre")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("EsExterno")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Estado")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("FechaPago")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("FechaRegistro")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FormaPago")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("HistorialPagoDeudaId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("IdempotencyKey")
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("Importe")
+                        .HasColumnType("numeric");
+
+                    b.Property<int>("OperacionTesoreriaId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ParticipanteId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RegistradoPor")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("SeguimientoRetiroId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("UsuarioRegistroId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CajaId");
+
+                    b.HasIndex("IdempotencyKey");
+
+                    b.HasIndex("ParticipanteId");
+
+                    b.HasIndex("SeguimientoRetiroId");
+
+                    b.ToTable("SeguimientoRetiroPagos");
+                });
+
             modelBuilder.Entity("OmegaTesoreria.Api.Models.TipoBolsa", b =>
                 {
                     b.Property<int>("Id")
@@ -1800,6 +2014,80 @@ namespace backend.Migrations
                     b.Navigation("Area");
                 });
 
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.SeguimientoParticipante", b =>
+                {
+                    b.HasOne("OmegaTesoreria.Api.Models.AsignacionActividadDeuda", "AsignacionActividadDeuda")
+                        .WithMany()
+                        .HasForeignKey("AsignacionActividadDeudaId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("OmegaTesoreria.Api.Models.SeguimientoRetiro", "SeguimientoRetiro")
+                        .WithMany("Participantes")
+                        .HasForeignKey("SeguimientoRetiroId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("OmegaTesoreria.Api.Models.User", "Usuario")
+                        .WithMany()
+                        .HasForeignKey("UsuarioId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("AsignacionActividadDeuda");
+
+                    b.Navigation("SeguimientoRetiro");
+
+                    b.Navigation("Usuario");
+                });
+
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.SeguimientoRetiro", b =>
+                {
+                    b.HasOne("OmegaTesoreria.Api.Models.ActividadDeuda", "ActividadDeuda")
+                        .WithMany()
+                        .HasForeignKey("ActividadDeudaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ActividadDeuda");
+                });
+
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.SeguimientoRetiroHistorial", b =>
+                {
+                    b.HasOne("OmegaTesoreria.Api.Models.SeguimientoRetiro", "SeguimientoRetiro")
+                        .WithMany("Historial")
+                        .HasForeignKey("SeguimientoRetiroId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("SeguimientoRetiro");
+                });
+
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.SeguimientoRetiroPago", b =>
+                {
+                    b.HasOne("OmegaTesoreria.Api.Models.Caja", "Caja")
+                        .WithMany()
+                        .HasForeignKey("CajaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("OmegaTesoreria.Api.Models.SeguimientoParticipante", "Participante")
+                        .WithMany("Pagos")
+                        .HasForeignKey("ParticipanteId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("OmegaTesoreria.Api.Models.SeguimientoRetiro", "SeguimientoRetiro")
+                        .WithMany("Pagos")
+                        .HasForeignKey("SeguimientoRetiroId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Caja");
+
+                    b.Navigation("Participante");
+
+                    b.Navigation("SeguimientoRetiro");
+                });
+
             modelBuilder.Entity("OmegaTesoreria.Api.Models.TipoBolsa", b =>
                 {
                     b.HasOne("OmegaTesoreria.Api.Models.Caja", "Caja")
@@ -1915,6 +2203,20 @@ namespace backend.Migrations
             modelBuilder.Entity("OmegaTesoreria.Api.Models.RolPersonalizado", b =>
                 {
                     b.Navigation("UsuarioRoles");
+                });
+
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.SeguimientoParticipante", b =>
+                {
+                    b.Navigation("Pagos");
+                });
+
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.SeguimientoRetiro", b =>
+                {
+                    b.Navigation("Historial");
+
+                    b.Navigation("Pagos");
+
+                    b.Navigation("Participantes");
                 });
 
             modelBuilder.Entity("OmegaTesoreria.Api.Models.User", b =>

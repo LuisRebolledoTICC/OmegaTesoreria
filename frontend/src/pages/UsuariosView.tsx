@@ -74,6 +74,19 @@ const GRUPOS_PERMISOS = [
     ],
   },
   {
+    grupo: 'Seguimiento de Retiros y Actividades',
+    color: 'bg-teal-50 text-teal-800 border-teal-200',
+    permisos: [
+      { id: 'seguimientos_consultar', nombre: 'Seguimientos: Consultar retiros', descripcion: 'Permite ver los seguimientos de retiros, participantes, pagos y asistencia' },
+      { id: 'seguimientos_crear', nombre: 'Seguimientos: Crear y editar', descripcion: 'Permite crear seguimientos vinculados a actividades de Deudas y editar su enlace' },
+      { id: 'seguimientos_sincronizar', nombre: 'Seguimientos: Sincronizar Excel/Sheets', descripcion: 'Permite importar nombres desde Google Sheets o archivos Excel' },
+      { id: 'seguimientos_vincular', nombre: 'Seguimientos: Relacionar participantes', descripcion: 'Permite relacionar participantes externos del Excel con usuarios Omega' },
+      { id: 'seguimientos_pagos_registrar', nombre: 'Seguimientos: Registrar pagos', descripcion: 'Permite registrar pagos Omega (Deudas) y externos (Caja)' },
+      { id: 'seguimientos_asistencia_editar', nombre: 'Seguimientos: Pasar lista', descripcion: 'Permite actualizar el estado de asistencia (Pendiente, Asistió, No asistió)' },
+      { id: 'seguimientos_cerrar', nombre: 'Seguimientos: Cerrar y reabrir', descripcion: 'Permite cerrar o reabrir seguimientos cuando todo esté resuelto' },
+    ],
+  },
+  {
     grupo: 'Cajas y Movimientos',
     color: 'bg-amber-50 text-amber-800 border-amber-200',
     permisos: [

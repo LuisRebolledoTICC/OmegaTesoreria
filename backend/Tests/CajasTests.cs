@@ -97,6 +97,34 @@ public static class CajasTests
             if (!rejected) throw new Exception("Se permitió guardar una caja con nombre vacío.");
         });
 
+        await AssertAsync("4. Ordenar cajas alfabéticamente (A-Z, sin distinguir mayúsculas ni acentos) al crear y editar", async () =>
+        {
+            var cZapata = await service.CreateCajaAsync(new CreateCajaRequest("zapata", "Desc", "Fin", 10m, "EFECTIVO"), 1, "admin");
+            await service.CreateCajaAsync(new CreateCajaRequest("Águilas", "Desc", "Fin", 20m, "EFECTIVO"), 1, "admin");
+            await service.CreateCajaAsync(new CreateCajaRequest("bancos", "Desc", "Fin", 30m, "TRANSFERENCIAS"), 1, "admin");
+            await service.CreateCajaAsync(new CreateCajaRequest("Éxito", "Desc", "Fin", 40m, "EFECTIVO"), 1, "admin");
+
+            var lista1 = await service.GetCajasAsync(includeInactive: true);
+            var nombres1 = lista1.Select(c => c.Nombre).ToList();
+            var esperados1 = new[] { "Águilas", "bancos", "Caja Chica Actualizada", "Éxito", "zapata" };
+            if (!nombres1.SequenceEqual(esperados1))
+                throw new Exception($"Orden inesperado: [{string.Join(", ", nombres1)}]");
+
+            // Editar nombre de "zapata" -> "Ahorro" debe actualizar el orden automáticamente
+            await service.UpdateCajaAsync(cZapata.Id, new UpdateCajaRequest("Ahorro"), "admin");
+
+            var lista2 = await service.GetCajasAsync(includeInactive: true);
+            var nombres2 = lista2.Select(c => c.Nombre).ToList();
+            var esperados2 = new[] { "Águilas", "Ahorro", "bancos", "Caja Chica Actualizada", "Éxito" };
+            if (!nombres2.SequenceEqual(esperados2))
+                throw new Exception($"Orden tras editar inesperado: [{string.Join(", ", nombres2)}]");
+
+            var dashboard = await service.GetDashboardSummaryAsync();
+            var dashNombres = dashboard.Cajas.Select(c => c.Nombre).ToList();
+            if (!dashNombres.SequenceEqual(esperados2))
+                throw new Exception($"Orden en dashboard inesperado: [{string.Join(", ", dashNombres)}]");
+        });
+
         Console.WriteLine("==================================================");
         Console.WriteLine($"Resultados: {passed} superadas, {failed} fallidas.");
         Console.WriteLine("==================================================");

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using OmegaTesoreria.Api.Data;
@@ -108,6 +109,20 @@ public class TesoreriaService : ITesoreriaService
         );
     }
 
+    private static readonly CultureInfo SpanishCulture = CultureInfo.GetCultureInfo("es-MX");
+    private static readonly StringComparer CajaBaseComparer = StringComparer.Create(SpanishCulture, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace);
+    private static readonly StringComparer CajaExactComparer = StringComparer.Create(SpanishCulture, CompareOptions.IgnoreCase);
+
+    public static List<T> OrdenarCajasPorNombre<T>(IEnumerable<T> items, Func<T, string> nombreSelector, Func<T, int> idSelector)
+    {
+        return items
+            .OrderBy(item => nombreSelector(item)?.Trim() ?? string.Empty, CajaBaseComparer)
+            .ThenBy(item => nombreSelector(item)?.Trim() ?? string.Empty, CajaExactComparer)
+            .ThenBy(item => nombreSelector(item)?.Trim() ?? string.Empty, StringComparer.Ordinal)
+            .ThenBy(idSelector)
+            .ToList();
+    }
+
     public async Task<List<CajaDto>> GetCajasAsync(bool includeInactive = false)
     {
         var query = _context.Cajas
@@ -120,8 +135,10 @@ public class TesoreriaService : ITesoreriaService
             query = query.Where(c => c.Activa);
         }
 
-        var list = await query.OrderBy(c => c.Id).ToListAsync();
-        return list.Select(MapToCajaDto).ToList();
+        var list = await query.ToListAsync();
+        return OrdenarCajasPorNombre(list, c => c.Nombre, c => c.Id)
+            .Select(MapToCajaDto)
+            .ToList();
     }
 
     public async Task<CajaDto?> GetCajaByIdAsync(int id)

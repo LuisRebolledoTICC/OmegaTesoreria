@@ -116,6 +116,19 @@ async function handleResponse<T>(res: Response): Promise<T> {
   return res.json();
 }
 
+export function sortCajasAlfabeticamente<T extends { nombre: string; id?: number }>(cajas: T[]): T[] {
+  return [...cajas].sort((a, b) => {
+    const baseCmp = (a.nombre || '').trim().localeCompare((b.nombre || '').trim(), 'es', {
+      sensitivity: 'base',
+      numeric: true,
+    });
+    if (baseCmp !== 0) return baseCmp;
+    const exactCmp = (a.nombre || '').trim().localeCompare((b.nombre || '').trim(), 'es');
+    if (exactCmp !== 0) return exactCmp;
+    return (a.id ?? 0) - (b.id ?? 0);
+  });
+}
+
 export const api = {
   // Auth
   async login(userName: string, password: string):Promise<LoginResponse> {
@@ -215,7 +228,11 @@ export const api = {
   // Dashboard
   async getDashboardSummary(): Promise<DashboardSummary> {
     const res = await apiFetch(`${API_BASE_URL}/dashboard`, { headers: getHeaders() });
-    return handleResponse<DashboardSummary>(res);
+    const data = await handleResponse<DashboardSummary>(res);
+    return {
+      ...data,
+      cajas: sortCajasAlfabeticamente(data.cajas || []),
+    };
   },
 
   // Cajas
@@ -223,7 +240,8 @@ export const api = {
     const res = await apiFetch(`${API_BASE_URL}/cajas?includeInactive=${includeInactive}`, {
       headers: getHeaders(),
     });
-    return handleResponse<Caja[]>(res);
+    const list = await handleResponse<Caja[]>(res);
+    return sortCajasAlfabeticamente(list);
   },
 
   async getCajaById(id: number): Promise<Caja> {

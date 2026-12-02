@@ -204,10 +204,10 @@ public class ReportesPeriodoService : IReportesPeriodoService
 
     private async Task<InformacionFinancieraPeriodoDto> BuildInformacionFinancieraAsync(DateTime inicioUtc, DateTime finUtc)
     {
-        var cajas = await _context.Cajas
+        var cajasRaw = await _context.Cajas
             .AsNoTracking()
-            .OrderBy(c => c.Id)
             .ToListAsync();
+        var cajas = TesoreriaService.OrdenarCajasPorNombre(cajasRaw, c => c.Nombre, c => c.Id);
 
         var operacionesConfirmadas = await _context.Operaciones
             .AsNoTracking()

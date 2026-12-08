@@ -86,3 +86,52 @@ self.addEventListener('fetch', (event) => {
     );
   }
 });
+
+// Notificaciones Push para recordatorios automáticos
+self.addEventListener('push', (event) => {
+  let data = {
+    title: 'Recordatorio de Omega',
+    body: 'Hola, tienes un recordatorio pendiente en Omega. Ingresa para consultar los detalles.',
+    url: '/?tab=deudas',
+    tag: 'omega-recordatorio',
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      data = { ...data, ...parsed };
+    } catch {
+      data.body = event.data.text() || data.body;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      tag: data.tag || 'omega-recordatorio',
+      data: { url: data.url || '/?tab=deudas' },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/?tab=deudas';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          client.focus();
+          client.postMessage({ type: 'NAVIGATE_URL', url: targetUrl });
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })
+  );
+});

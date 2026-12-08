@@ -52,6 +52,12 @@ if (args.Contains("--test-seguimientos"))
     Environment.Exit(code);
 }
 
+if (args.Contains("--test-recordatorios"))
+{
+    var code = await OmegaTesoreria.Api.Tests.RecordatoriosTests.RunAllTestsAsync();
+    Environment.Exit(code);
+}
+
 // Soporte para despliegue en web pública (Render, Railway, Fly.io, etc.)
 var port = Environment.GetEnvironmentVariable("PORT");
 if (!string.IsNullOrEmpty(port))
@@ -147,6 +153,9 @@ builder.Services.AddScoped<IPresupuestosService, PresupuestosService>();
 builder.Services.AddScoped<IDeudasEventosService, DeudasEventosService>();
 builder.Services.AddScoped<IReportesPeriodoService, ReportesPeriodoService>();
 builder.Services.AddScoped<ISeguimientosService, SeguimientosService>();
+builder.Services.AddScoped<IPushNotificationService, PushNotificationService>();
+builder.Services.AddScoped<IRecordatoriosService, RecordatoriosService>();
+builder.Services.AddHostedService<RecordatoriosBackgroundService>();
 
 // 3. JWT Authentication
 var jwtKey = builder.Configuration["Jwt:Key"]

@@ -57,6 +57,13 @@ public class AppDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<SeguimientoRetiroPago> SeguimientoRetiroPagos => Set<SeguimientoRetiroPago>();
     public DbSet<SeguimientoRetiroHistorial> SeguimientoRetiroHistorial => Set<SeguimientoRetiroHistorial>();
 
+    // Módulo Recordatorios, Campanita y Notificaciones Push
+    public DbSet<RecordatorioProgramado> RecordatoriosProgramados => Set<RecordatorioProgramado>();
+    public DbSet<RecordatorioEjecucion> RecordatorioEjecuciones => Set<RecordatorioEjecucion>();
+    public DbSet<NotificacionUsuario> NotificacionesUsuario => Set<NotificacionUsuario>();
+    public DbSet<PushSuscripcion> PushSuscripciones => Set<PushSuscripcion>();
+    public DbSet<VapidConfiguracion> VapidConfiguraciones => Set<VapidConfiguracion>();
+
     // Persistencia de claves criptográficas de ASP.NET Core Data Protection
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -491,5 +498,43 @@ public class AppDbContext : DbContext, IDataProtectionKeyContext
 
         modelBuilder.Entity<SeguimientoRetiroPago>()
             .HasIndex(pg => pg.IdempotencyKey);
+
+        // ========== Relaciones Recordatorios, Campanita y Push ==========
+        modelBuilder.Entity<RecordatorioProgramado>()
+            .HasMany(r => r.Ejecuciones)
+            .WithOne(e => e.Recordatorio)
+            .HasForeignKey(e => e.RecordatorioId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<RecordatorioEjecucion>()
+            .HasIndex(e => new { e.RecordatorioId, e.ClaveEjecucion })
+            .IsUnique();
+
+        modelBuilder.Entity<NotificacionUsuario>()
+            .HasOne(n => n.Usuario)
+            .WithMany()
+            .HasForeignKey(n => n.UsuarioId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<NotificacionUsuario>()
+            .HasOne(n => n.RecordatorioEjecucion)
+            .WithMany()
+            .HasForeignKey(n => n.RecordatorioEjecucionId)
+            .OnDelete(DeleteBehavior.SetNull);
+
+        modelBuilder.Entity<NotificacionUsuario>()
+            .HasIndex(n => new { n.UsuarioId, n.Leida });
+
+        modelBuilder.Entity<NotificacionUsuario>()
+            .HasIndex(n => new { n.UsuarioId, n.RecordatorioEjecucionId });
+
+        modelBuilder.Entity<PushSuscripcion>()
+            .HasOne(p => p.Usuario)
+            .WithMany()
+            .HasForeignKey(p => p.UsuarioId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<PushSuscripcion>()
+            .HasIndex(p => new { p.UsuarioId, p.Endpoint });
     }
 }

@@ -57,4 +57,11 @@ public static class Permissions
     public const string SeguimientosAsistenciaEditar = "seguimientos_asistencia_editar";
     public const string SeguimientosCerrar = "seguimientos_cerrar";
     public const string SeguimientosEliminar = "seguimientos_eliminar";
+
+    // ── Recordatorios y Notificaciones Automáticas: permisos (solo Administrador por defecto) ──
+    public const string RecordatoriosConsultar = "recordatorios_consultar";
+    public const string RecordatoriosCrear = "recordatorios_crear";
+    public const string RecordatoriosEditar = "recordatorios_editar";
+    public const string RecordatoriosEliminar = "recordatorios_eliminar";
+    public const string RecordatoriosHistorial = "recordatorios_historial";
 }

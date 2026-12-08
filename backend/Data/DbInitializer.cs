@@ -22,6 +22,7 @@ public static class DbInitializer
             await EnsureSqlitePresupuestosTablesAsync(context);
             await EnsureSqliteDeudasEventosTablesAsync(context);
             await EnsureSqliteSeguimientosTablesAsync(context);
+            await EnsureSqliteRecordatoriosTablesAsync(context);
         }
         else
         {
@@ -39,7 +40,7 @@ public static class DbInitializer
                     Nombre = "Administrador",
                     Descripcion = "Control total del sistema, administración de usuarios, roles, cajas, ventas, áreas, inventarios y auditoría.",
                     EsSistema = true,
-                    ModulosPermitidosJson = "[\"dashboard\",\"cajas\",\"conteo\",\"operaciones\",\"ventas\",\"reportes\",\"usuarios\",\"entradas\",\"areas\",\"inventarios\",\"areas_crear\",\"areas_editar\",\"areas_desactivar\",\"areas_coordinador\",\"areas_integrantes\",\"inventarios_ver_todos\",\"inventarios_registrar\",\"inventarios_editar\",\"inventarios_eliminar\",\"inventarios_fisico\",\"inventarios_historial\",\"inventarios_exportar\",\"presupuestos\",\"presupuestos_ver_todos\",\"presupuestos_egresos_registrar\",\"presupuestos_egresos_editar\",\"presupuestos_egresos_cancelar\",\"presupuestos_historial\",\"presupuestos_asignar\",\"presupuestos_devolver\",\"presupuestos_ajustes\",\"presupuestos_administrar\"]",
+                    ModulosPermitidosJson = "[\"dashboard\",\"cajas\",\"conteo\",\"operaciones\",\"ventas\",\"reportes\",\"usuarios\",\"entradas\",\"areas\",\"inventarios\",\"areas_crear\",\"areas_editar\",\"areas_desactivar\",\"areas_coordinador\",\"areas_integrantes\",\"inventarios_ver_todos\",\"inventarios_registrar\",\"inventarios_editar\",\"inventarios_eliminar\",\"inventarios_fisico\",\"inventarios_historial\",\"inventarios_exportar\",\"presupuestos\",\"presupuestos_ver_todos\",\"presupuestos_egresos_registrar\",\"presupuestos_egresos_editar\",\"presupuestos_egresos_cancelar\",\"presupuestos_historial\",\"presupuestos_asignar\",\"presupuestos_devolver\",\"presupuestos_ajustes\",\"presupuestos_administrar\",\"recordatorios_consultar\",\"recordatorios_crear\",\"recordatorios_editar\",\"recordatorios_eliminar\",\"recordatorios_historial\"]",
                     FechaCreacion = DateTime.UtcNow
                 },
                 new()
@@ -80,7 +81,8 @@ public static class DbInitializer
                 "deudas_pagos_registrar", "deudas_pagos_revertir", "deudas_pagos_historial", "deudas_movimientos_bancarios",
                 "eventos_consultar", "eventos_crear", "eventos_editar", "eventos_cancelar", "eventos_eliminar",
                 "seguimientos_consultar", "seguimientos_crear", "seguimientos_sincronizar", "seguimientos_vincular",
-                "seguimientos_pagos_registrar", "seguimientos_asistencia_editar", "seguimientos_cerrar", "seguimientos_eliminar"
+                "seguimientos_pagos_registrar", "seguimientos_asistencia_editar", "seguimientos_cerrar", "seguimientos_eliminar",
+                "recordatorios_consultar", "recordatorios_crear", "recordatorios_editar", "recordatorios_eliminar", "recordatorios_historial"
             };
             var tesoreroExtras = new[]
             {
@@ -868,6 +870,92 @@ public static class DbInitializer
             await AddColumnIfNotExistsAsync(context, "SeguimientosRetiro", "Eliminado", "INTEGER NOT NULL DEFAULT 0");
             await AddColumnIfNotExistsAsync(context, "SeguimientosRetiro", "EliminadoPor", "TEXT NULL");
             await AddColumnIfNotExistsAsync(context, "SeguimientosRetiro", "FechaEliminacion", "TEXT NULL");
+        }
+        catch { }
+    }
+
+    private static async Task EnsureSqliteRecordatoriosTablesAsync(AppDbContext context)
+    {
+        var statements = new[]
+        {
+            @"CREATE TABLE IF NOT EXISTS RecordatoriosProgramados (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                Nombre TEXT NOT NULL,
+                Descripcion TEXT NULL,
+                TipoRecordatorio TEXT NOT NULL DEFAULT 'DEUDAS_PENDIENTES',
+                Frecuencia TEXT NOT NULL DEFAULT 'SEMANAL',
+                DiaSemana INTEGER NOT NULL DEFAULT 3,
+                HoraEnvio TEXT NOT NULL DEFAULT '19:00',
+                ZonaHoraria TEXT NOT NULL DEFAULT 'America/Merida',
+                EnviarPush INTEGER NOT NULL DEFAULT 1,
+                EnviarCampanita INTEGER NOT NULL DEFAULT 1,
+                TituloNotificacion TEXT NOT NULL,
+                MensajeNotificacion TEXT NOT NULL,
+                Activo INTEGER NOT NULL DEFAULT 1,
+                UltimaEjecucionLocal TEXT NULL,
+                UltimoEnvioUtc TEXT NULL,
+                CreadoPor TEXT NOT NULL,
+                FechaCreacion TEXT NOT NULL,
+                ModificadoPor TEXT NULL,
+                FechaModificacion TEXT NULL
+            );",
+            @"CREATE TABLE IF NOT EXISTS RecordatorioEjecuciones (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                RecordatorioId INTEGER NOT NULL REFERENCES RecordatoriosProgramados(Id) ON DELETE CASCADE,
+                ClaveEjecucion TEXT NOT NULL,
+                FechaEjecucionUtc TEXT NOT NULL,
+                FechaProgramadaLocal TEXT NOT NULL,
+                TotalDestinatarios INTEGER NOT NULL DEFAULT 0,
+                EnviadasCorrectamente INTEGER NOT NULL DEFAULT 0,
+                Fallidas INTEGER NOT NULL DEFAULT 0,
+                CanalesUtilizados TEXT NOT NULL,
+                Estado TEXT NOT NULL DEFAULT 'COMPLETADO',
+                DetalleErroresJson TEXT NULL,
+                DestinatariosJson TEXT NULL
+            );",
+            @"CREATE UNIQUE INDEX IF NOT EXISTS IX_RecordatorioEjecuciones_RecordatorioId_ClaveEjecucion ON RecordatorioEjecuciones(RecordatorioId, ClaveEjecucion);",
+            @"CREATE TABLE IF NOT EXISTS NotificacionesUsuario (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                UsuarioId INTEGER NOT NULL REFERENCES Users(Id) ON DELETE CASCADE,
+                RecordatorioEjecucionId INTEGER NULL REFERENCES RecordatorioEjecuciones(Id) ON DELETE SET NULL,
+                RecordatorioId INTEGER NULL,
+                Titulo TEXT NOT NULL,
+                Mensaje TEXT NOT NULL,
+                Tipo TEXT NOT NULL DEFAULT 'RECORDATORIO_DEUDA',
+                RutaDestino TEXT NOT NULL DEFAULT 'deudas',
+                Leida INTEGER NOT NULL DEFAULT 0,
+                FechaCreacion TEXT NOT NULL,
+                FechaLectura TEXT NULL
+            );",
+            @"CREATE INDEX IF NOT EXISTS IX_NotificacionesUsuario_UsuarioId_Leida ON NotificacionesUsuario(UsuarioId, Leida);",
+            @"CREATE TABLE IF NOT EXISTS PushSuscripciones (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                UsuarioId INTEGER NOT NULL REFERENCES Users(Id) ON DELETE CASCADE,
+                Endpoint TEXT NOT NULL,
+                P256dh TEXT NOT NULL,
+                Auth TEXT NOT NULL,
+                UserAgent TEXT NULL,
+                Activa INTEGER NOT NULL DEFAULT 1,
+                FechaCreacion TEXT NOT NULL,
+                UltimoEnvioUtc TEXT NULL,
+                UltimoError TEXT NULL
+            );",
+            @"CREATE INDEX IF NOT EXISTS IX_PushSuscripciones_UsuarioId_Endpoint ON PushSuscripciones(UsuarioId, Endpoint);",
+            @"CREATE TABLE IF NOT EXISTS VapidConfiguraciones (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                PublicKey TEXT NOT NULL,
+                PrivateKey TEXT NOT NULL,
+                Subject TEXT NOT NULL,
+                FechaCreacion TEXT NOT NULL
+            );"
+        };
+
+        try
+        {
+            foreach (var sql in statements)
+            {
+                await context.Database.ExecuteSqlRawAsync(sql);
+            }
         }
         catch { }
     }

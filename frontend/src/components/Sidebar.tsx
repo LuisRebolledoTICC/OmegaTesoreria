@@ -18,7 +18,13 @@ import {
   X,
   UserCog,
   ChevronUp,
-  ClipboardCheck
+  ChevronDown,
+  ChevronRight,
+  ClipboardCheck,
+  BellRing,
+  Search,
+  LayoutGrid,
+  Settings
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { PerfilModal } from './PerfilModal';
@@ -38,7 +44,8 @@ export type ActiveTab =
   | 'areas'
   | 'inventarios'
   | 'reportes'
-  | 'usuarios';
+  | 'usuarios'
+  | 'recordatorios';
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -67,6 +74,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showMobileUserMenu, setShowMobileUserMenu] = useState(false);
   const [showPerfilModal, setShowPerfilModal] = useState(false);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [openCategories, setOpenCategories] = useState<Record<string, boolean>>({});
   const userMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -94,6 +103,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const handleSelectTab = (tab: ActiveTab) => {
     setActiveTab(tab);
     setTooltip(null);
+    setSearchTerm('');
     if (setIsMobileOpen) {
       setIsMobileOpen(false);
     }
@@ -128,24 +138,93 @@ export const Sidebar: React.FC<SidebarProps> = ({
     canAccessModule('seguimientos_cerrar') ||
     canAccessModule('seguimientos_eliminar');
 
-  const navItems = [
-    { id: 'inicio' as ActiveTab, label: 'Inicio Omega', icon: Home, show: canAccessModule('inicio') },
-    { id: 'dashboard' as ActiveTab, label: 'Dashboard', icon: LayoutDashboard, show: canAccessModule('dashboard') },
-    { id: 'deudas' as ActiveTab, label: 'Deudas', icon: Receipt, show: canSeeDeudas },
-    { id: 'seguimientos' as ActiveTab, label: 'Retiros y Asist.', icon: ClipboardCheck, show: canSeeSeguimientos },
-    { id: 'eventos' as ActiveTab, label: 'Eventos', icon: Calendar, show: canSeeEventos },
-    { id: 'ventas' as ActiveTab, label: 'Ventas y Pedidos', icon: ShoppingBag, show: canAccessModule('ventas') },
-    { id: 'cajas' as ActiveTab, label: 'Cajas de Tesorería', icon: Wallet, show: canAccessModule('cajas') },
-    { id: 'conteo' as ActiveTab, label: 'Conteo de Efectivo', icon: Calculator, show: canAccessModule('conteo') },
-    { id: 'operaciones' as ActiveTab, label: 'Movimientos por Caja', icon: ArrowLeftRight, show: canAccessModule('operaciones') },
-    { id: 'presupuestos' as ActiveTab, label: 'Presupuestos', icon: PiggyBank, show: canAccessModule('presupuestos') || canAccessModule('presupuestos_ver_todos') || canAccessModule('presupuestos_administrar') || canAccessModule('presupuestos_consultar_mi_area') || canAccessModule('presupuestos_consultar_todos') },
-    { id: 'areas' as ActiveTab, label: 'Áreas', icon: Building2, show: canAccessModule('areas') },
-    { id: 'inventarios' as ActiveTab, label: 'Inventarios', icon: Package, show: canAccessModule('inventarios') || canAccessModule('inventarios_ver_todos') },
-    { id: 'reportes' as ActiveTab, label: 'Reportes y Excel', icon: FileSpreadsheet, show: canAccessModule('reportes') },
-    { id: 'usuarios' as ActiveTab, label: 'Usuarios y Permisos', icon: Users, show: canAccessModule('usuarios') },
+  const canSeeRecordatorios =
+    canAccessModule('recordatorios_consultar') ||
+    canAccessModule('recordatorios_crear') ||
+    canAccessModule('recordatorios_editar') ||
+    canAccessModule('recordatorios_eliminar') ||
+    canAccessModule('recordatorios_historial');
+
+  const navCategories = [
+    {
+      id: 'general',
+      label: 'General',
+      icon: LayoutGrid,
+      items: [
+        { id: 'inicio' as ActiveTab, label: 'Inicio Omega', icon: Home, show: canAccessModule('inicio') },
+        { id: 'dashboard' as ActiveTab, label: 'Dashboard', icon: LayoutDashboard, show: canAccessModule('dashboard') },
+      ],
+    },
+    {
+      id: 'finanzas',
+      label: 'Finanzas',
+      icon: Wallet,
+      items: [
+        { id: 'deudas' as ActiveTab, label: 'Deudas', icon: Receipt, show: canSeeDeudas },
+        { id: 'ventas' as ActiveTab, label: 'Ventas y Pedidos', icon: ShoppingBag, show: canAccessModule('ventas') },
+        { id: 'cajas' as ActiveTab, label: 'Cajas de Tesorería', icon: Wallet, show: canAccessModule('cajas') },
+        { id: 'conteo' as ActiveTab, label: 'Conteo de Efectivo', icon: Calculator, show: canAccessModule('conteo') },
+        { id: 'operaciones' as ActiveTab, label: 'Movimientos por Caja', icon: ArrowLeftRight, show: canAccessModule('operaciones') },
+        { id: 'presupuestos' as ActiveTab, label: 'Presupuestos', icon: PiggyBank, show: canAccessModule('presupuestos') || canAccessModule('presupuestos_ver_todos') || canAccessModule('presupuestos_administrar') || canAccessModule('presupuestos_consultar_mi_area') || canAccessModule('presupuestos_consultar_todos') },
+        { id: 'reportes' as ActiveTab, label: 'Reportes y Excel', icon: FileSpreadsheet, show: canAccessModule('reportes') },
+      ],
+    },
+    {
+      id: 'operaciones',
+      label: 'Operaciones',
+      icon: Calendar,
+      items: [
+        { id: 'eventos' as ActiveTab, label: 'Eventos', icon: Calendar, show: canSeeEventos },
+        { id: 'inventarios' as ActiveTab, label: 'Inventarios', icon: Package, show: canAccessModule('inventarios') || canAccessModule('inventarios_ver_todos') },
+        { id: 'seguimientos' as ActiveTab, label: 'Retiros y Asist.', icon: ClipboardCheck, show: canSeeSeguimientos },
+      ],
+    },
+    {
+      id: 'administracion',
+      label: 'Administración',
+      icon: Settings,
+      items: [
+        { id: 'areas' as ActiveTab, label: 'Áreas', icon: Building2, show: canAccessModule('areas') },
+        { id: 'usuarios' as ActiveTab, label: 'Usuarios y Permisos', icon: Users, show: canAccessModule('usuarios') },
+        { id: 'recordatorios' as ActiveTab, label: 'Recordatorios', icon: BellRing, show: canSeeRecordatorios },
+      ],
+    },
   ];
 
-  const visibleItems = navItems.filter((item) => item.show);
+  const visibleItems = navCategories.flatMap((cat) => cat.items.filter((item) => item.show));
+
+  const normalizedQuery = searchTerm.trim().toLowerCase();
+  const filteredCategories = navCategories
+    .map((cat) => ({
+      ...cat,
+      items: cat.items.filter(
+        (item) =>
+          item.show &&
+          (!normalizedQuery ||
+            item.label.toLowerCase().includes(normalizedQuery) ||
+            cat.label.toLowerCase().includes(normalizedQuery))
+      ),
+    }))
+    .filter((cat) => cat.items.length > 0);
+
+  useEffect(() => {
+    const activeCat = navCategories.find((cat) =>
+      cat.items.some((item) => item.id === activeTab)
+    );
+    if (activeCat) {
+      setOpenCategories((prev) => ({
+        ...prev,
+        [activeCat.id]: true,
+      }));
+    }
+  }, [activeTab]);
+
+  const toggleCategory = (catId: string) => {
+    setOpenCategories((prev) => ({
+      ...prev,
+      [catId]: !prev[catId],
+    }));
+  };
 
   const showFloatingTooltip = (e: React.MouseEvent<HTMLElement>, label: string, subLabel?: string) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -191,14 +270,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* 2. Navigation Modules - Ocupa el espacio disponible con scroll interno propio */}
         <nav
           className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden ${
-            isCollapsed ? 'py-3 px-2 flex flex-col items-center space-y-2' : 'p-3 space-y-1'
+            isCollapsed ? 'py-3 px-2 flex flex-col items-center space-y-2' : 'p-3 space-y-2'
           }`}
         >
-          {visibleItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
+          {isCollapsed ? (
+            visibleItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
 
-            if (isCollapsed) {
               return (
                 <button
                   key={item.id}
@@ -216,24 +295,92 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <Icon className={`w-5 h-5 ${isActive ? 'text-slate-950' : 'text-slate-300'}`} />
                 </button>
               );
-            }
+            })
+          ) : (
+            <>
+              <div className="relative pb-1">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Buscar módulo..."
+                  aria-label="Buscar módulo"
+                  className="w-full pl-8 pr-7 py-1.5 bg-slate-800/80 border border-slate-700/80 rounded-lg text-xs text-slate-200 placeholder-slate-400 focus:outline-none focus:border-amber-500/70 focus:ring-1 focus:ring-amber-500/40 transition"
+                />
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    aria-label="Limpiar búsqueda"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
 
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelectTab(item.id)}
-                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-all cursor-pointer ${
-                  isActive
-                    ? 'bg-amber-500 text-slate-950 font-semibold shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'text-slate-950' : 'text-slate-400'}`} />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
+              {filteredCategories.length === 0 ? (
+                <div className="px-3 py-6 text-center text-xs text-slate-400">
+                  No se encontraron módulos para "{searchTerm}"
+                </div>
+              ) : (
+                filteredCategories.map((cat) => {
+                  const CatIcon = cat.icon;
+                  const isOpen = normalizedQuery ? true : !!openCategories[cat.id];
+                  const hasActiveItem = cat.items.some((item) => item.id === activeTab);
+
+                  return (
+                    <div key={cat.id} className="space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => toggleCategory(cat.id)}
+                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                          hasActiveItem
+                            ? 'text-amber-400 bg-slate-800/60'
+                            : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+                        }`}
+                      >
+                        <span className="flex items-center space-x-2 min-w-0">
+                          <CatIcon className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{cat.label}</span>
+                        </span>
+                        {isOpen ? (
+                          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                      </button>
+
+                      {isOpen && (
+                        <div className="space-y-0.5 pl-1.5">
+                          {cat.items.map((item) => {
+                            const Icon = item.icon;
+                            const isActive = activeTab === item.id;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => handleSelectTab(item.id)}
+                                className={`w-full flex items-center space-x-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-all cursor-pointer ${
+                                  isActive
+                                    ? 'bg-amber-500 text-slate-950 font-semibold shadow-sm'
+                                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                                }`}
+                              >
+                                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-slate-950' : 'text-slate-400'}`} />
+                                <span className="truncate">{item.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </>
+          )}
         </nav>
 
         {/* 3. User Profile & Logout - Siempre anclado al fondo */}
@@ -407,26 +554,88 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* 2. Mobile Navigation Modules */}
-        <nav className="flex-1 min-h-0 overflow-y-auto p-3 space-y-1.5">
-          {visibleItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
+        <nav className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
+          <div className="relative pb-1">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Buscar módulo..."
+              aria-label="Buscar módulo"
+              className="w-full pl-9 pr-8 py-2 bg-slate-800/80 border border-slate-700/80 rounded-xl text-sm text-slate-200 placeholder-slate-400 focus:outline-none focus:border-amber-500/70 focus:ring-1 focus:ring-amber-500/40 transition"
+            />
+            {searchTerm && (
               <button
-                key={item.id}
                 type="button"
-                onClick={() => handleSelectTab(item.id)}
-                className={`w-full flex items-center space-x-3 px-4 py-3 rounded-xl text-sm font-medium transition-all ${
-                  isActive
-                    ? 'bg-amber-500 text-slate-950 font-semibold shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white active:bg-slate-800'
-                }`}
+                onClick={() => setSearchTerm('')}
+                aria-label="Limpiar búsqueda"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
               >
-                <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'text-slate-950' : 'text-slate-400'}`} />
-                <span className="truncate">{item.label}</span>
+                <X className="w-4 h-4" />
               </button>
-            );
-          })}
+            )}
+          </div>
+
+          {filteredCategories.length === 0 ? (
+            <div className="px-3 py-6 text-center text-xs text-slate-400">
+              No se encontraron módulos para "{searchTerm}"
+            </div>
+          ) : (
+            filteredCategories.map((cat) => {
+              const CatIcon = cat.icon;
+              const isOpen = normalizedQuery ? true : !!openCategories[cat.id];
+              const hasActiveItem = cat.items.some((item) => item.id === activeTab);
+
+              return (
+                <div key={cat.id} className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => toggleCategory(cat.id)}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold uppercase tracking-wider transition-colors ${
+                      hasActiveItem
+                        ? 'text-amber-400 bg-slate-800/60'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+                    }`}
+                  >
+                    <span className="flex items-center space-x-2 min-w-0">
+                      <CatIcon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{cat.label}</span>
+                    </span>
+                    {isOpen ? (
+                      <ChevronDown className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 shrink-0" />
+                    )}
+                  </button>
+
+                  {isOpen && (
+                    <div className="space-y-1 pl-2">
+                      {cat.items.map((item) => {
+                        const Icon = item.icon;
+                        const isActive = activeTab === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handleSelectTab(item.id)}
+                            className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
+                              isActive
+                                ? 'bg-amber-500 text-slate-950 font-semibold shadow-sm'
+                                : 'text-slate-300 hover:bg-slate-800 hover:text-white active:bg-slate-800'
+                            }`}
+                          >
+                            <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'text-slate-950' : 'text-slate-400'}`} />
+                            <span className="truncate">{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
         </nav>
 
         {/* 3. Mobile User Profile & Logout - Anclado al fondo */}

@@ -823,3 +823,80 @@ export interface UsuarioOmegaDisponible {
   rol: string;
   yaEnSeguimiento: boolean;
 }
+
+// ─── Módulo Recordatorios, Campanita y Push ───────────────────────────────────
+
+export interface RecordatorioItem {
+  id: number;
+  nombre: string;
+  descripcion?: string | null;
+  tipoRecordatorio: string;
+  frecuencia: string;
+  diaSemana: number;
+  diaSemanaNombre: string;
+  horaEnvio: string;
+  zonaHoraria: string;
+  enviarPush: boolean;
+  enviarCampanita: boolean;
+  tituloNotificacion: string;
+  mensajeNotificacion: string;
+  activo: boolean;
+  ultimoEnvioUtc?: string | null;
+  proximoEnvioUtc?: string | null;
+  proximoEnvioLocalTexto: string;
+  creadoPor: string;
+  fechaCreacion: string;
+}
+
+export interface RecordatoriosResumenResponse {
+  total: number;
+  activos: number;
+  pausados: number;
+  recordatorios: RecordatorioItem[];
+}
+
+export interface RecordatorioDestinatarioLog {
+  usuarioId: number;
+  nombre: string;
+  campanitaEnviada: boolean;
+  pushEnviado: boolean;
+  error?: string | null;
+}
+
+export interface RecordatorioEjecucion {
+  id: number;
+  recordatorioId: number;
+  recordatorioNombre: string;
+  claveEjecucion: string;
+  fechaEjecucionUtc: string;
+  fechaProgramadaLocal: string;
+  totalDestinatarios: number;
+  enviadasCorrectamente: number;
+  fallidas: number;
+  canalesUtilizados: string;
+  estado: 'COMPLETADO' | 'CON_ERRORES' | 'SIN_DESTINATARIOS';
+  destinatarios: RecordatorioDestinatarioLog[];
+  errores: string[];
+}
+
+export interface NotificacionUsuario {
+  id: number;
+  titulo: string;
+  mensaje: string;
+  tipo: string;
+  rutaDestino: string;
+  leida: boolean;
+  fechaCreacion: string;
+  fechaLectura?: string | null;
+}
+
+export interface NotificacionesBandeja {
+  noLeidas: number;
+  notificaciones: NotificacionUsuario[];
+}
+
+export interface PushEstadoUsuario {
+  suscritoEnEsteDispositivo: boolean;
+  dispositivosActivos: number;
+  publicKey: string;
+}

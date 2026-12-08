@@ -827,6 +827,59 @@ namespace backend.Migrations
                     b.ToTable("MovimientosPresupuesto");
                 });
 
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.NotificacionUsuario", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("FechaCreacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaLectura")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Leida")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Mensaje")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("RecordatorioEjecucionId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("RecordatorioId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RutaDestino")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Titulo")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("UsuarioId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RecordatorioEjecucionId");
+
+                    b.HasIndex("UsuarioId", "Leida");
+
+                    b.HasIndex("UsuarioId", "RecordatorioEjecucionId");
+
+                    b.ToTable("NotificacionesUsuario");
+                });
+
             modelBuilder.Entity("OmegaTesoreria.Api.Models.Operacion", b =>
                 {
                     b.Property<int>("Id")
@@ -1215,6 +1268,179 @@ namespace backend.Migrations
                     b.ToTable("Productos");
                 });
 
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.PushSuscripcion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Activa")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Auth")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("FechaCreacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("P256dh")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("UltimoEnvioUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UltimoError")
+                        .HasColumnType("text");
+
+                    b.Property<string>("UserAgent")
+                        .HasColumnType("text");
+
+                    b.Property<int>("UsuarioId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UsuarioId", "Endpoint");
+
+                    b.ToTable("PushSuscripciones");
+                });
+
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.RecordatorioEjecucion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("CanalesUtilizados")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ClaveEjecucion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("DestinatariosJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("DetalleErroresJson")
+                        .HasColumnType("text");
+
+                    b.Property<int>("EnviadasCorrectamente")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Estado")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Fallidas")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("FechaEjecucionUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FechaProgramadaLocal")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("RecordatorioId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TotalDestinatarios")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RecordatorioId", "ClaveEjecucion")
+                        .IsUnique();
+
+                    b.ToTable("RecordatorioEjecuciones");
+                });
+
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.RecordatorioProgramado", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("CreadoPor")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Descripcion")
+                        .HasColumnType("text");
+
+                    b.Property<int>("DiaSemana")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("EnviarCampanita")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("EnviarPush")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("FechaCreacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("FechaModificacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Frecuencia")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("HoraEnvio")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("MensajeNotificacion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ModificadoPor")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TipoRecordatorio")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TituloNotificacion")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("UltimaEjecucionLocal")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("UltimoEnvioUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ZonaHoraria")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("RecordatoriosProgramados");
+                });
+
             modelBuilder.Entity("OmegaTesoreria.Api.Models.RolPersonalizado", b =>
                 {
                     b.Property<int>("Id")
@@ -1578,6 +1804,34 @@ namespace backend.Migrations
                     b.ToTable("UsuarioRoles");
                 });
 
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.VapidConfiguracion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("FechaCreacion")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PrivateKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("PublicKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("VapidConfiguraciones");
+                });
+
             modelBuilder.Entity("OmegaTesoreria.Api.Models.Venta", b =>
                 {
                     b.Property<int>("Id")
@@ -1929,6 +2183,24 @@ namespace backend.Migrations
                     b.Navigation("PresupuestoArea");
                 });
 
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.NotificacionUsuario", b =>
+                {
+                    b.HasOne("OmegaTesoreria.Api.Models.RecordatorioEjecucion", "RecordatorioEjecucion")
+                        .WithMany()
+                        .HasForeignKey("RecordatorioEjecucionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("OmegaTesoreria.Api.Models.User", "Usuario")
+                        .WithMany()
+                        .HasForeignKey("UsuarioId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("RecordatorioEjecucion");
+
+                    b.Navigation("Usuario");
+                });
+
             modelBuilder.Entity("OmegaTesoreria.Api.Models.Operacion", b =>
                 {
                     b.HasOne("OmegaTesoreria.Api.Models.Caja", "CajaDestino")
@@ -2021,6 +2293,28 @@ namespace backend.Migrations
                         .IsRequired();
 
                     b.Navigation("Area");
+                });
+
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.PushSuscripcion", b =>
+                {
+                    b.HasOne("OmegaTesoreria.Api.Models.User", "Usuario")
+                        .WithMany()
+                        .HasForeignKey("UsuarioId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Usuario");
+                });
+
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.RecordatorioEjecucion", b =>
+                {
+                    b.HasOne("OmegaTesoreria.Api.Models.RecordatorioProgramado", "Recordatorio")
+                        .WithMany("Ejecuciones")
+                        .HasForeignKey("RecordatorioId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Recordatorio");
                 });
 
             modelBuilder.Entity("OmegaTesoreria.Api.Models.SeguimientoParticipante", b =>
@@ -2207,6 +2501,11 @@ namespace backend.Migrations
             modelBuilder.Entity("OmegaTesoreria.Api.Models.PresupuestoArea", b =>
                 {
                     b.Navigation("Movimientos");
+                });
+
+            modelBuilder.Entity("OmegaTesoreria.Api.Models.RecordatorioProgramado", b =>
+                {
+                    b.Navigation("Ejecuciones");
                 });
 
             modelBuilder.Entity("OmegaTesoreria.Api.Models.RolPersonalizado", b =>

@@ -14,7 +14,8 @@ import {
   FileSpreadsheet,
   Users,
   Menu,
-  ClipboardCheck
+  ClipboardCheck,
+  BellRing
 } from 'lucide-react';
 import { ActiveTab } from './Sidebar';
 
@@ -39,6 +40,7 @@ const MOBILE_PRIORITY_ORDER: ActiveTab[] = [
   'areas',
   'inventarios',
   'reportes',
+  'recordatorios',
   'usuarios',
 ];
 
@@ -56,6 +58,7 @@ const TAB_META: Record<ActiveTab, { label: string; icon: React.ComponentType<{ c
   areas: { label: 'Áreas', icon: Building2 },
   inventarios: { label: 'Invent.', icon: Package },
   reportes: { label: 'Reportes', icon: FileSpreadsheet },
+  recordatorios: { label: 'Recordat.', icon: BellRing },
   usuarios: { label: 'Usuarios', icon: Users },
 };
 

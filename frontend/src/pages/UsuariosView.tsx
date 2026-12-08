@@ -88,6 +88,17 @@ const GRUPOS_PERMISOS = [
     ],
   },
   {
+    grupo: 'Recordatorios y Notificaciones (Solo Administrador)',
+    color: 'bg-rose-50 text-rose-800 border-rose-200',
+    permisos: [
+      { id: 'recordatorios_consultar', nombre: 'Recordatorios: Consultar', descripcion: 'Permite ver los recordatorios programados y su configuración' },
+      { id: 'recordatorios_crear', nombre: 'Recordatorios: Crear', descripcion: 'Permite crear nuevos recordatorios automáticos' },
+      { id: 'recordatorios_editar', nombre: 'Recordatorios: Editar y activar/pausar', descripcion: 'Permite modificar horarios, mensajes y activar/pausar recordatorios' },
+      { id: 'recordatorios_eliminar', nombre: 'Recordatorios: Eliminar', descripcion: 'Permite eliminar recordatorios programados' },
+      { id: 'recordatorios_historial', nombre: 'Recordatorios: Ver historial', descripcion: 'Permite consultar el historial y detalle de ejecuciones' },
+    ],
+  },
+  {
     grupo: 'Cajas y Movimientos',
     color: 'bg-amber-50 text-amber-800 border-amber-200',
     permisos: [

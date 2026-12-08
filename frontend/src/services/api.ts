@@ -40,7 +40,12 @@ import {
   SeguimientoDetalle,
   SincronizarSeguimientoResult,
   ActividadDeudaSelectorItem,
-  UsuarioOmegaDisponible
+  UsuarioOmegaDisponible,
+  RecordatoriosResumenResponse,
+  RecordatorioItem,
+  RecordatorioEjecucion,
+  NotificacionesBandeja,
+  PushEstadoUsuario
 } from '../types';
 
 // Detect host for optional VITE_API_URL, Vite Dev (LAN/Localhost) and Embedded Production mode (Render)
@@ -1373,5 +1378,134 @@ export const api = {
       headers: getHeaders(),
     });
     await handleResponse(res);
+  },
+
+  // Recordatorios
+  async getRecordatorios(): Promise<RecordatoriosResumenResponse> {
+    const res = await apiFetch(`${API_BASE_URL}/recordatorios`, { headers: getHeaders() });
+    return handleResponse<RecordatoriosResumenResponse>(res);
+  },
+
+  async createRecordatorio(data: {
+    nombre: string;
+    descripcion?: string;
+    tipoRecordatorio: string;
+    frecuencia: string;
+    diaSemana: number;
+    horaEnvio: string;
+    zonaHoraria: string;
+    enviarPush: boolean;
+    enviarCampanita: boolean;
+    tituloNotificacion: string;
+    mensajeNotificacion: string;
+    activo?: boolean;
+  }): Promise<RecordatorioItem> {
+    const res = await apiFetch(`${API_BASE_URL}/recordatorios`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(data),
+    });
+    return handleResponse<RecordatorioItem>(res);
+  },
+
+  async updateRecordatorio(
+    id: number,
+    data: {
+      nombre: string;
+      descripcion?: string;
+      tipoRecordatorio: string;
+      frecuencia: string;
+      diaSemana: number;
+      horaEnvio: string;
+      zonaHoraria: string;
+      enviarPush: boolean;
+      enviarCampanita: boolean;
+      tituloNotificacion: string;
+      mensajeNotificacion: string;
+      activo: boolean;
+    }
+  ): Promise<RecordatorioItem> {
+    const res = await apiFetch(`${API_BASE_URL}/recordatorios/${id}`, {
+      method: 'PUT',
+      headers: getHeaders(),
+      body: JSON.stringify(data),
+    });
+    return handleResponse<RecordatorioItem>(res);
+  },
+
+  async toggleRecordatorio(id: number): Promise<RecordatorioItem> {
+    const res = await apiFetch(`${API_BASE_URL}/recordatorios/${id}/toggle`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    return handleResponse<RecordatorioItem>(res);
+  },
+
+  async deleteRecordatorio(id: number): Promise<void> {
+    const res = await apiFetch(`${API_BASE_URL}/recordatorios/${id}`, {
+      method: 'DELETE',
+      headers: getHeaders(),
+    });
+    await handleResponse(res);
+  },
+
+  async getHistorialRecordatorios(recordatorioId?: number): Promise<RecordatorioEjecucion[]> {
+    const qs = recordatorioId ? `?recordatorioId=${recordatorioId}` : '';
+    const res = await apiFetch(`${API_BASE_URL}/recordatorios/historial${qs}`, { headers: getHeaders() });
+    return handleResponse<RecordatorioEjecucion[]>(res);
+  },
+
+  async ejecutarRecordatorioAhora(id: number): Promise<RecordatorioEjecucion> {
+    const res = await apiFetch(`${API_BASE_URL}/recordatorios/${id}/ejecutar-ahora`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    return handleResponse<RecordatorioEjecucion>(res);
+  },
+
+  // Campanita interna & Push
+  async getMisNotificaciones(): Promise<NotificacionesBandeja> {
+    const res = await apiFetch(`${API_BASE_URL}/notificaciones`, { headers: getHeaders() });
+    return handleResponse<NotificacionesBandeja>(res);
+  },
+
+  async marcarNotificacionLeida(id: number): Promise<void> {
+    const res = await apiFetch(`${API_BASE_URL}/notificaciones/${id}/leer`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    await handleResponse(res);
+  },
+
+  async marcarTodasNotificacionesLeidas(): Promise<void> {
+    const res = await apiFetch(`${API_BASE_URL}/notificaciones/leer-todas`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    await handleResponse(res);
+  },
+
+  async getPushEstado(endpoint?: string): Promise<PushEstadoUsuario> {
+    const qs = endpoint ? `?endpoint=${encodeURIComponent(endpoint)}` : '';
+    const res = await apiFetch(`${API_BASE_URL}/notificaciones/push/estado${qs}`, { headers: getHeaders() });
+    return handleResponse<PushEstadoUsuario>(res);
+  },
+
+  async suscribirPush(data: { endpoint: string; p256dh: string; auth: string }): Promise<PushEstadoUsuario> {
+    const res = await apiFetch(`${API_BASE_URL}/notificaciones/push/suscribir`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(data),
+    });
+    return handleResponse<PushEstadoUsuario>(res);
+  },
+
+  async desuscribirPush(endpoint?: string): Promise<PushEstadoUsuario> {
+    const qs = endpoint ? `?endpoint=${encodeURIComponent(endpoint)}` : '';
+    const res = await apiFetch(`${API_BASE_URL}/notificaciones/push/desuscribir${qs}`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    return handleResponse<PushEstadoUsuario>(res);
   }
 };

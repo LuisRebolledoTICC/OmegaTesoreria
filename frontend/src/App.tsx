@@ -20,6 +20,7 @@ import { VentasView } from './pages/VentasView';
 import { AreasView } from './pages/AreasView';
 import { InventariosView } from './pages/InventariosView';
 import { PresupuestosView } from './pages/PresupuestosView';
+import { RecordatoriosView } from './pages/RecordatoriosView';
 import { Caja, DashboardSummary } from './types';
 import { api } from './services/api';
 import { initGlobalModalAccessibility } from './utils/modalAccessibility';
@@ -40,6 +41,7 @@ const ORDERED_TABS: ActiveTab[] = [
   'inventarios',
   'reportes',
   'usuarios',
+  'recordatorios',
 ];
 
 const MainLayout: React.FC = () => {
@@ -55,6 +57,8 @@ const MainLayout: React.FC = () => {
       ? canAccessModule('seguimientos_consultar') || canAccessModule('seguimientos_crear') || canAccessModule('seguimientos_sincronizar') || canAccessModule('seguimientos_vincular') || canAccessModule('seguimientos_pagos_registrar') || canAccessModule('seguimientos_asistencia_editar') || canAccessModule('seguimientos_cerrar') || canAccessModule('seguimientos_eliminar')
       : tab === 'eventos'
       ? canAccessModule('eventos_consultar') || canAccessModule('eventos_crear') || canAccessModule('eventos_editar') || canAccessModule('eventos_cancelar') || canAccessModule('eventos_eliminar')
+      : tab === 'recordatorios'
+      ? canAccessModule('recordatorios_consultar') || canAccessModule('recordatorios_crear') || canAccessModule('recordatorios_editar') || canAccessModule('recordatorios_eliminar') || canAccessModule('recordatorios_historial')
       : canAccessModule(tab);
   const availableTabs = ORDERED_TABS.filter((t) => canAccessTab(t));
   const firstAvailableTab = availableTabs[0] || null;
@@ -93,6 +97,37 @@ const MainLayout: React.FC = () => {
   useEffect(() => {
     return initGlobalModalAccessibility(() => isMobileMenuOpen);
   }, [isMobileMenuOpen]);
+
+  // Navegación desde notificaciones push (?tab=deudas o mensaje NAVIGATE_URL del Service Worker)
+  useEffect(() => {
+    if (!user) return;
+    const applyTabFromUrl = (rawUrl?: string) => {
+      try {
+        const targetUrl = rawUrl ? new URL(rawUrl, window.location.origin) : new URL(window.location.href);
+        const requestedTab = targetUrl.searchParams.get('tab') as ActiveTab | null;
+        if (requestedTab && ORDERED_TABS.includes(requestedTab) && canAccessTab(requestedTab)) {
+          setActiveTab(requestedTab);
+          if (window.location.search.includes('tab=')) {
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+        }
+      } catch {
+        // Ignorar URL inválida
+      }
+    };
+
+    applyTabFromUrl();
+
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'NAVIGATE_URL' && event.data?.url) {
+        applyTabFromUrl(event.data.url);
+      }
+    };
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+      return () => navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+    }
+  }, [user, user?.modulosPermitidos]);
 
   // Redirigir automáticamente al primer módulo permitido si no hay pestaña o si se pierde acceso
   useEffect(() => {
@@ -154,6 +189,7 @@ const MainLayout: React.FC = () => {
     inventarios: 'Control de Inventarios',
     reportes: 'Reportes y Exportación',
     usuarios: 'Administración de Usuarios y Permisos',
+    recordatorios: 'Recordatorios y Notificaciones',
   };
 
   const currentTab = (activeTab && canAccessTab(activeTab) ? activeTab : firstAvailableTab) as ActiveTab;
@@ -189,6 +225,9 @@ const MainLayout: React.FC = () => {
           isOnline={pwa.isOnline}
           canInstallApp={pwa.canInstall}
           onInstallApp={pwa.promptInstall}
+          onNavigateTab={(tab) => {
+            if (canAccessTab(tab)) setActiveTab(tab);
+          }}
         />
 
         {/* Banner de pérdida de conexión */}
@@ -352,6 +391,8 @@ const MainLayout: React.FC = () => {
           )}
 
           {currentTab === 'usuarios' && canAccessModule('usuarios') && <UsuariosView />}
+
+          {currentTab === 'recordatorios' && canAccessTab('recordatorios') && <RecordatoriosView />}
         </main>
 
         {/* Barra de navegación inferior para teléfonos (< md) */}

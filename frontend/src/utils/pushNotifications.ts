@@ -1,4 +1,5 @@
 import { api } from '../services/api';
+import { PushDispositivo } from '../types';
 
 export type BrowserPushStatus =
   | 'unsupported'
@@ -28,6 +29,24 @@ function arrayBufferToBase64Url(buffer: ArrayBuffer | null): string {
   return window.btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+function areKeysEqual(a: ArrayBuffer | null | undefined, b: Uint8Array): boolean {
+  if (!a) return false;
+  const viewA = new Uint8Array(a);
+  if (viewA.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < viewA.byteLength; i++) {
+    if (viewA[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+async function getSwRegistration(): Promise<ServiceWorkerRegistration | undefined> {
+  if (!('serviceWorker' in navigator)) return undefined;
+  return (
+    (await navigator.serviceWorker.getRegistration('/')) ||
+    (await navigator.serviceWorker.getRegistration())
+  );
+}
+
 export function isWebPushSupported(): boolean {
   return (
     typeof window !== 'undefined' &&
@@ -37,13 +56,49 @@ export function isWebPushSupported(): boolean {
   );
 }
 
+export function getPlatformPushGuidance(): string | null {
+  if (typeof window === 'undefined') return null;
+  const ua = window.navigator.userAgent || '';
+  const isIosOrIpad = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
+
+  if (isIosOrIpad && !isStandalone) {
+    return 'En iPhone y iPad (iOS/iPadOS 16.4+), primero instala Omega en tu pantalla de inicio (Compartir → Agregar a pantalla de inicio) y ábrela desde ahí para activar notificaciones Push.';
+  }
+  if (!isWebPushSupported()) {
+    return 'Este navegador o dispositivo no admite Web Push. Las notificaciones internas de la campanita seguirán funcionando normalmente.';
+  }
+  if (Notification.permission === 'denied') {
+    return 'El permiso de notificaciones está bloqueado en este navegador. Habilítalo en la configuración del sitio o del sistema para volver a activarlas.';
+  }
+  return null;
+}
+
 export async function getDevicePushStatus(): Promise<{
   status: BrowserPushStatus;
   dispositivosActivos: number;
   endpoint: string | null;
+  dispositivos: PushDispositivo[];
+  guidance: string | null;
 }> {
+  const guidance = getPlatformPushGuidance();
+
   if (!isWebPushSupported()) {
-    return { status: 'unsupported', dispositivosActivos: 0, endpoint: null };
+    const serverState = await api.getPushEstado().catch(() => ({
+      suscritoEnEsteDispositivo: false,
+      dispositivosActivos: 0,
+      publicKey: '',
+      dispositivos: [],
+    }));
+    return {
+      status: 'unsupported',
+      dispositivosActivos: serverState.dispositivosActivos,
+      endpoint: null,
+      dispositivos: serverState.dispositivos || [],
+      guidance,
+    };
   }
 
   if (Notification.permission === 'denied') {
@@ -51,16 +106,19 @@ export async function getDevicePushStatus(): Promise<{
       suscritoEnEsteDispositivo: false,
       dispositivosActivos: 0,
       publicKey: '',
+      dispositivos: [],
     }));
     return {
       status: 'denied',
       dispositivosActivos: serverState.dispositivosActivos,
       endpoint: null,
+      dispositivos: serverState.dispositivos || [],
+      guidance,
     };
   }
 
   try {
-    const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+    const reg = await getSwRegistration();
     const sub = reg ? await reg.pushManager.getSubscription() : null;
     const endpoint = sub?.endpoint || null;
     const serverState = await api.getPushEstado(endpoint || undefined);
@@ -69,20 +127,25 @@ export async function getDevicePushStatus(): Promise<{
       status: endpoint && serverState.suscritoEnEsteDispositivo ? 'subscribed' : 'unsubscribed',
       dispositivosActivos: serverState.dispositivosActivos,
       endpoint,
+      dispositivos: serverState.dispositivos || [],
+      guidance: null,
     };
   } catch {
-    return { status: 'unsubscribed', dispositivosActivos: 0, endpoint: null };
+    return { status: 'unsubscribed', dispositivosActivos: 0, endpoint: null, dispositivos: [], guidance: null };
   }
 }
 
 export async function subscribeCurrentDevicePush(): Promise<{
   status: BrowserPushStatus;
   dispositivosActivos: number;
+  dispositivos: PushDispositivo[];
+  endpoint: string;
 }> {
   if (!isWebPushSupported()) {
-    throw new Error('Tu dispositivo o navegador no soporta notificaciones Push web.');
+    throw new Error(getPlatformPushGuidance() || 'Tu dispositivo o navegador no soporta notificaciones Push web.');
   }
 
+  // En iOS/iPadOS/macOS Safari, Notification.requestPermission() debe ejecutarse directamente tras el clic del usuario
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') {
     throw new Error(
@@ -92,9 +155,9 @@ export async function subscribeCurrentDevicePush(): Promise<{
     );
   }
 
-  let reg = await navigator.serviceWorker.getRegistration('/sw.js');
+  let reg = await getSwRegistration();
   if (!reg) {
-    reg = await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' });
+    reg = await navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' });
   }
   await navigator.serviceWorker.ready;
 
@@ -103,11 +166,19 @@ export async function subscribeCurrentDevicePush(): Promise<{
     throw new Error('El servidor no devolvió una clave pública VAPID válida.');
   }
 
+  const expectedServerKey = urlBase64ToUint8Array(estado.publicKey);
   let sub = await reg.pushManager.getSubscription();
+
+  // Si el navegador tenía una suscripción con clave VAPID distinta, renovarla
+  if (sub && !areKeysEqual(sub.options?.applicationServerKey, expectedServerKey)) {
+    await sub.unsubscribe().catch(() => false);
+    sub = null;
+  }
+
   if (!sub) {
     sub = await reg.pushManager.subscribe({
       userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(estado.publicKey),
+      applicationServerKey: expectedServerKey,
     });
   }
 
@@ -122,16 +193,19 @@ export async function subscribeCurrentDevicePush(): Promise<{
   return {
     status: 'subscribed',
     dispositivosActivos: saved.dispositivosActivos,
+    dispositivos: saved.dispositivos || [],
+    endpoint: sub.endpoint,
   };
 }
 
 export async function unsubscribeCurrentDevicePush(): Promise<{
   status: BrowserPushStatus;
   dispositivosActivos: number;
+  dispositivos: PushDispositivo[];
 }> {
   let endpoint: string | undefined;
   if (isWebPushSupported()) {
-    const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+    const reg = await getSwRegistration();
     const sub = reg ? await reg.pushManager.getSubscription() : null;
     if (sub) {
       endpoint = sub.endpoint;
@@ -142,5 +216,6 @@ export async function unsubscribeCurrentDevicePush(): Promise<{
   return {
     status: 'unsubscribed',
     dispositivosActivos: saved.dispositivosActivos,
+    dispositivos: saved.dispositivos || [],
   };
 }

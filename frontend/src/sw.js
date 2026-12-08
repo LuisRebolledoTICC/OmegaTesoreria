@@ -87,13 +87,14 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
-// Notificaciones Push para recordatorios automáticos
+// Notificaciones Push para recordatorios automáticos y diagnóstico multiplataforma
 self.addEventListener('push', (event) => {
   let data = {
     title: 'Recordatorio de Omega',
     body: 'Hola, tienes un recordatorio pendiente en Omega. Ingresa para consultar los detalles.',
     url: '/?tab=deudas',
     tag: 'omega-recordatorio',
+    diagnosticId: null,
   };
 
   if (event.data) {
@@ -101,31 +102,55 @@ self.addEventListener('push', (event) => {
       const parsed = event.data.json();
       data = { ...data, ...parsed };
     } catch {
-      data.body = event.data.text() || data.body;
+      try {
+        data.body = event.data.text() || data.body;
+      } catch {
+        // Mantener mensaje discreto por defecto
+      }
     }
   }
 
+  const targetUrl = data.url || '/?tab=deudas';
+
   event.waitUntil(
-    self.registration.showNotification(data.title, {
-      body: data.body,
-      icon: '/icons/icon-192.png',
-      badge: '/icons/icon-192.png',
-      tag: data.tag || 'omega-recordatorio',
-      data: { url: data.url || '/?tab=deudas' },
-    })
+    self.registration
+      .showNotification(data.title || 'Recordatorio de Omega', {
+        body: data.body,
+        icon: '/icons/icon-192.png',
+        badge: '/icons/icon-192.png',
+        tag: data.tag || 'omega-recordatorio',
+        data: { url: targetUrl, diagnosticId: data.diagnosticId || null },
+      })
+      .then(async () => {
+        if (!data.diagnosticId) return;
+        const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of clients) {
+          client.postMessage({
+            type: 'PUSH_DIAGNOSTIC_RECEIVED',
+            diagnosticId: data.diagnosticId,
+            displayedAt: new Date().toISOString(),
+          });
+        }
+      })
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/?tab=deudas';
+  const notifData = event.notification.data || {};
+  const targetUrl = notifData.url || '/?tab=deudas';
+  const diagnosticId = notifData.diagnosticId || null;
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clientList) => {
       for (const client of clientList) {
         if ('focus' in client) {
-          client.focus();
-          client.postMessage({ type: 'NAVIGATE_URL', url: targetUrl });
+          try {
+            await client.focus();
+          } catch {
+            // Ignorar si el navegador restringe focus()
+          }
+          client.postMessage({ type: 'NAVIGATE_URL', url: targetUrl, diagnosticId });
           return;
         }
       }

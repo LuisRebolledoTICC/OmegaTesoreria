@@ -90,8 +90,31 @@ public record PushSuscripcionRequest(
     string Auth
 );
 
+public record PushDispositivoDto(
+    int Id,
+    string Plataforma,
+    string Navegador,
+    string ProveedorPush,
+    bool EsDispositivoActual,
+    bool Activa,
+    DateTime FechaCreacion,
+    DateTime? UltimoEnvioUtc,
+    string? UltimoError
+);
+
 public record PushEstadoUsuarioDto(
     bool SuscritoEnEsteDispositivo,
     int DispositivosActivos,
-    string PublicKey
+    string PublicKey,
+    List<PushDispositivoDto>? Dispositivos = null
+);
+
+public record PushDiagnosticoEnvioDto(
+    int DispositivoId,
+    string ProveedorPush,
+    string DiagnosticId,
+    bool AceptadaPorServicioPush,
+    int? HttpStatusCode,
+    string? DetalleError,
+    DateTime FechaEnvioUtc
 );

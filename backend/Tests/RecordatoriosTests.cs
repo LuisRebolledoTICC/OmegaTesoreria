@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using OmegaTesoreria.Api.Data;
 using OmegaTesoreria.Api.DTOs;
 using OmegaTesoreria.Api.Models;
@@ -31,6 +32,12 @@ public static class RecordatoriosTests
 
         public Task DesuscribirAsync(int userId, string? endpoint)
             => Task.CompletedTask;
+
+        public Task DesuscribirPorIdAsync(int userId, int dispositivoId)
+            => Task.CompletedTask;
+
+        public Task<PushDiagnosticoEnvioDto> EnviarPruebaDispositivoAsync(int userId, int? dispositivoId, string? endpointActual)
+            => Task.FromResult(new PushDiagnosticoEnvioDto(dispositivoId ?? 1, "FakePush", "diag-1", true, 201, null, DateTime.UtcNow));
 
         public Task<PushEnvioResultado> EnviarPushAUsuarioAsync(int userId, string titulo, string mensaje, string rutaDestino)
         {
@@ -262,6 +269,59 @@ public static class RecordatoriosTests
             var summary = await recordatoriosService.GetRecordatoriosAsync();
             if (summary.Total != 1)
                 throw new Exception("Debió quedar 1 recordatorio tras eliminar.");
+        });
+
+        var emptyConfig = new ConfigurationBuilder().Build();
+        var realPushService = new PushNotificationService(context, emptyConfig);
+
+        await AssertAsync("8. Multidispositivo Push: registrar iPhone/Android/Windows y desactivar 1 sin afectar los demás", async () =>
+        {
+            await realPushService.SuscribirAsync(
+                juan.Id,
+                new PushSuscripcionRequest("https://web.push.apple.com/QBm1", "p256-ios", "auth-ios"),
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1");
+
+            await realPushService.SuscribirAsync(
+                juan.Id,
+                new PushSuscripcionRequest("https://fcm.googleapis.com/fcm/send/and1", "p256-and", "auth-and"),
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36");
+
+            var estado = await realPushService.SuscribirAsync(
+                juan.Id,
+                new PushSuscripcionRequest("https://wns2-bl2p.notify.windows.com/w/?token=win1", "p256-win", "auth-win"),
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Edg/126.0.0.0");
+
+            if (estado.DispositivosActivos != 3 || estado.Dispositivos?.Count != 3 || !estado.SuscritoEnEsteDispositivo)
+                throw new Exception($"Se esperaban 3 dispositivos activos, obtenidos {estado.DispositivosActivos}.");
+
+            var iosDev = estado.Dispositivos.First(d => d.Plataforma == "iPhone (iOS)");
+            var winDev = estado.Dispositivos.First(d => d.Plataforma == "Windows");
+            if (iosDev.ProveedorPush != "Apple APNs" || winDev.Navegador != "Edge" || winDev.ProveedorPush != "Microsoft WNS")
+                throw new Exception("Detección de plataforma/navegador/proveedor Push incorrecta.");
+
+            // Desactivar únicamente Android sin afectar iOS ni Windows
+            var andDev = estado.Dispositivos.First(d => d.Plataforma == "Android");
+            await realPushService.DesuscribirPorIdAsync(juan.Id, andDev.Id);
+
+            var estadoDespues = await realPushService.GetEstadoUsuarioAsync(juan.Id, "https://web.push.apple.com/QBm1");
+            if (estadoDespues.DispositivosActivos != 2 || !estadoDespues.SuscritoEnEsteDispositivo)
+                throw new Exception("Debieron quedar 2 dispositivos activos (iOS y Windows).");
+        });
+
+        await AssertAsync("9. Reasignación segura de endpoint al cambiar de usuario en el mismo navegador", async () =>
+        {
+            await realPushService.SuscribirAsync(
+                maria.Id,
+                new PushSuscripcionRequest("https://web.push.apple.com/QBm1", "p256-ios-maria", "auth-ios-maria"),
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1");
+
+            var estadoJuan = await realPushService.GetEstadoUsuarioAsync(juan.Id, "https://web.push.apple.com/QBm1");
+            var estadoMaria = await realPushService.GetEstadoUsuarioAsync(maria.Id, "https://web.push.apple.com/QBm1");
+
+            if (estadoJuan.SuscritoEnEsteDispositivo || estadoJuan.DispositivosActivos != 1)
+                throw new Exception("El endpoint compartido debió desactivarse para Juan al vincularse a María.");
+            if (!estadoMaria.SuscritoEnEsteDispositivo || estadoMaria.DispositivosActivos != 1)
+                throw new Exception("María debió quedar suscrita con su endpoint.");
         });
 
         Console.WriteLine("==================================================");

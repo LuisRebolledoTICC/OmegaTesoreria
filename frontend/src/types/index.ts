@@ -895,8 +895,31 @@ export interface NotificacionesBandeja {
   notificaciones: NotificacionUsuario[];
 }
 
+export interface PushDispositivo {
+  id: number;
+  plataforma: string;
+  navegador: string;
+  proveedorPush: string;
+  esDispositivoActual: boolean;
+  activa: boolean;
+  fechaCreacion: string;
+  ultimoEnvioUtc?: string | null;
+  ultimoError?: string | null;
+}
+
 export interface PushEstadoUsuario {
   suscritoEnEsteDispositivo: boolean;
   dispositivosActivos: number;
   publicKey: string;
+  dispositivos?: PushDispositivo[];
+}
+
+export interface PushDiagnosticoEnvio {
+  dispositivoId: number;
+  proveedorPush: string;
+  diagnosticId: string;
+  aceptadaPorServicioPush: boolean;
+  httpStatusCode?: number | null;
+  detalleError?: string | null;
+  fechaEnvioUtc: string;
 }

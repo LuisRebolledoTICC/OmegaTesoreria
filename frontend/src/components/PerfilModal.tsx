@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, User as UserIcon, Lock, Eye, EyeOff, AlertCircle, CheckCircle2, Bell, BellOff } from 'lucide-react';
+import { X, User as UserIcon, Lock, Eye, EyeOff, AlertCircle, CheckCircle2, Bell, BellOff, Smartphone, Send, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
+import { PushDiagnosticoEnvio, PushDispositivo } from '../types';
 import {
   BrowserPushStatus,
   getDevicePushStatus,
@@ -27,6 +28,11 @@ export const PerfilModal: React.FC<PerfilModalProps> = ({ isOpen, onClose }) => 
   const [success, setSuccess] = useState<string | null>(null);
   const [pushStatus, setPushStatus] = useState<BrowserPushStatus>('unsubscribed');
   const [pushDevices, setPushDevices] = useState(0);
+  const [pushDeviceList, setPushDeviceList] = useState<PushDispositivo[]>([]);
+  const [pushEndpoint, setPushEndpoint] = useState<string | null>(null);
+  const [pushGuidance, setPushGuidance] = useState<string | null>(null);
+  const [pushDiag, setPushDiag] = useState<(PushDiagnosticoEnvio & { swReceived?: boolean }) | null>(null);
+  const [testingDeviceId, setTestingDeviceId] = useState<number | null>(null);
   const [pushBusy, setPushBusy] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
 
@@ -39,6 +45,30 @@ export const PerfilModal: React.FC<PerfilModalProps> = ({ isOpen, onClose }) => 
   }, []);
 
   useEffect(() => {
+    if (!isOpen || !('serviceWorker' in navigator)) return;
+    const handleSwDiag = (event: MessageEvent) => {
+      if (event.data?.type === 'PUSH_DIAGNOSTIC_RECEIVED' && event.data?.diagnosticId) {
+        setPushDiag((prev) =>
+          prev && prev.diagnosticId === event.data.diagnosticId
+            ? { ...prev, swReceived: true }
+            : prev
+        );
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwDiag);
+    return () => navigator.serviceWorker.removeEventListener('message', handleSwDiag);
+  }, [isOpen]);
+
+  const refreshPushState = async () => {
+    const res = await getDevicePushStatus();
+    setPushStatus(res.status);
+    setPushDevices(res.dispositivosActivos);
+    setPushDeviceList(res.dispositivos);
+    setPushEndpoint(res.endpoint);
+    setPushGuidance(res.guidance);
+  };
+
+  useEffect(() => {
     if (isOpen && user) {
       setNombre(user.nombre || '');
       setUserName(user.userName || '');
@@ -47,10 +77,8 @@ export const PerfilModal: React.FC<PerfilModalProps> = ({ isOpen, onClose }) => 
       setConfirmarPassword('');
       setError(null);
       setSuccess(null);
-      getDevicePushStatus().then((res) => {
-        setPushStatus(res.status);
-        setPushDevices(res.dispositivosActivos);
-      });
+      setPushDiag(null);
+      refreshPushState();
     }
   }, [isOpen, user]);
 
@@ -58,23 +86,59 @@ export const PerfilModal: React.FC<PerfilModalProps> = ({ isOpen, onClose }) => 
     setPushBusy(true);
     setError(null);
     setSuccess(null);
+    setPushDiag(null);
     try {
       if (pushStatus === 'subscribed') {
         const res = await unsubscribeCurrentDevicePush();
         setPushStatus(res.status);
         setPushDevices(res.dispositivosActivos);
+        setPushDeviceList(res.dispositivos);
+        setPushEndpoint(null);
         setSuccess('Notificaciones Push desactivadas en este dispositivo.');
       } else {
         const res = await subscribeCurrentDevicePush();
         setPushStatus(res.status);
         setPushDevices(res.dispositivosActivos);
+        setPushDeviceList(res.dispositivos);
+        setPushEndpoint(res.endpoint);
         setSuccess('Notificaciones Push activadas en este dispositivo.');
       }
     } catch (err: any) {
       setError(err.message || 'No se pudo actualizar la configuración Push.');
-      const current = await getDevicePushStatus();
-      setPushStatus(current.status);
-      setPushDevices(current.dispositivosActivos);
+      await refreshPushState();
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleSendTestPush = async (dispositivoId: number) => {
+    setTestingDeviceId(dispositivoId);
+    setError(null);
+    setPushDiag(null);
+    try {
+      const result = await api.enviarPruebaPush(dispositivoId, pushEndpoint);
+      setPushDiag({ ...result, swReceived: false });
+      await refreshPushState();
+    } catch (err: any) {
+      setError(err.message || 'No se pudo enviar la prueba Push.');
+    } finally {
+      setTestingDeviceId(null);
+    }
+  };
+
+  const handleRemoveDevice = async (dispositivo: PushDispositivo) => {
+    setPushBusy(true);
+    setError(null);
+    try {
+      if (dispositivo.esDispositivoActual) {
+        await unsubscribeCurrentDevicePush();
+      } else {
+        await api.desuscribirDispositivoPush(dispositivo.id, pushEndpoint);
+      }
+      await refreshPushState();
+      setSuccess(`Dispositivo "${dispositivo.plataforma} · ${dispositivo.navegador}" desactivado.`);
+    } catch (err: any) {
+      setError(err.message || 'No se pudo desactivar el dispositivo.');
     } finally {
       setPushBusy(false);
     }
@@ -293,6 +357,11 @@ export const PerfilModal: React.FC<PerfilModalProps> = ({ isOpen, onClose }) => 
             <p className="text-[11px] text-slate-500 leading-relaxed">
               Recibe avisos discretos de recordatorios en este dispositivo aunque Omega no esté abierto. Dispositivos activos: <strong>{pushDevices}</strong>.
             </p>
+            {pushGuidance && (
+              <div className="p-2.5 bg-amber-50 border border-amber-200 text-amber-900 rounded-lg text-[11px] leading-relaxed">
+                {pushGuidance}
+              </div>
+            )}
             {pushStatus !== 'unsupported' && pushStatus !== 'denied' && (
               <button
                 type="button"
@@ -309,10 +378,100 @@ export const PerfilModal: React.FC<PerfilModalProps> = ({ isOpen, onClose }) => 
                   {pushBusy
                     ? 'Actualizando...'
                     : pushStatus === 'subscribed'
-                    ? 'Desactivar notificaciones Push'
-                    : 'Activar notificaciones Push'}
+                    ? 'Desactivar notificaciones Push en este dispositivo'
+                    : 'Activar notificaciones Push en este dispositivo'}
                 </span>
               </button>
+            )}
+
+            {pushDeviceList.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                  Dispositivos vinculados ({pushDeviceList.length})
+                </p>
+                <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                  {pushDeviceList.map((d) => (
+                    <div
+                      key={d.id}
+                      className="p-2 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <Smartphone className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                          <span className="text-xs font-bold text-slate-800 truncate">
+                            {d.plataforma} · {d.navegador}
+                          </span>
+                          {d.esDispositivoActual && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">
+                              Actual
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10px] text-slate-500 truncate">
+                          {d.proveedorPush}
+                          {d.ultimoEnvioUtc ? ` · Último envío: ${new Date(d.ultimoEnvioUtc).toLocaleDateString('es-MX')}` : ''}
+                        </p>
+                        {d.ultimoError && (
+                          <p className="text-[10px] text-rose-600 truncate" title={d.ultimoError}>
+                            Error: {d.ultimoError}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={testingDeviceId === d.id}
+                          onClick={() => handleSendTestPush(d.id)}
+                          title="Enviar prueba Push a este dispositivo"
+                          className="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 text-amber-400 text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          <Send className="w-3 h-3" />
+                          <span>{testingDeviceId === d.id ? '...' : 'Probar'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={pushBusy}
+                          onClick={() => handleRemoveDevice(d)}
+                          title="Quitar solo este dispositivo"
+                          className="p-1 rounded border border-slate-300 text-slate-500 hover:text-rose-600 hover:border-rose-300 cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {pushDiag && (
+              <div
+                className={`p-2.5 rounded-lg border text-[11px] space-y-1 ${
+                  pushDiag.aceptadaPorServicioPush
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-900'
+                }`}
+              >
+                <p className="font-bold">
+                  Diagnóstico Push ({pushDiag.proveedorPush})
+                </p>
+                <p>
+                  1. Servicio Push: {pushDiag.aceptadaPorServicioPush ? `Aceptada (HTTP ${pushDiag.httpStatusCode ?? 201})` : `Rechazada (${pushDiag.detalleError || 'Error'})`}
+                </p>
+                {pushDiag.aceptadaPorServicioPush && (
+                  <>
+                    <p>
+                      2. Service Worker (este navegador):{' '}
+                      {pushDiag.swReceived
+                        ? 'Evento recibido y showNotification() ejecutado'
+                        : 'Esperando confirmación (o prueba enviada a otro dispositivo)'}
+                    </p>
+                    <p className="text-[10px] opacity-85">
+                      3. Confirma en el dispositivo físico que el aviso aparezca y que al tocarlo se abra Omega.
+                    </p>
+                  </>
+                )}
+              </div>
             )}
           </div>
 

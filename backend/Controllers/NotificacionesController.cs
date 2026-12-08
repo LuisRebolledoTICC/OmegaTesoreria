@@ -80,4 +80,35 @@ public class NotificacionesController : ControllerBase
         var estado = await _pushService.GetEstadoUsuarioAsync(GetUserId(), null);
         return Ok(estado);
     }
+
+    // DELETE: api/notificaciones/push/dispositivos/{dispositivoId}
+    [HttpDelete("push/dispositivos/{dispositivoId}")]
+    public async Task<IActionResult> DesuscribirDispositivo(int dispositivoId, [FromQuery] string? endpointActual = null)
+    {
+        try
+        {
+            await _pushService.DesuscribirPorIdAsync(GetUserId(), dispositivoId);
+            var estado = await _pushService.GetEstadoUsuarioAsync(GetUserId(), endpointActual);
+            return Ok(estado);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+    }
+
+    // POST: api/notificaciones/push/prueba
+    [HttpPost("push/prueba")]
+    public async Task<IActionResult> EnviarPruebaPush([FromQuery] int? dispositivoId = null, [FromQuery] string? endpointActual = null)
+    {
+        try
+        {
+            var resultado = await _pushService.EnviarPruebaDispositivoAsync(GetUserId(), dispositivoId, endpointActual);
+            return Ok(resultado);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
 }

@@ -45,7 +45,8 @@ import {
   RecordatorioItem,
   RecordatorioEjecucion,
   NotificacionesBandeja,
-  PushEstadoUsuario
+  PushEstadoUsuario,
+  PushDiagnosticoEnvio
 } from '../types';
 
 // Detect host for optional VITE_API_URL, Vite Dev (LAN/Localhost) and Embedded Production mode (Render)
@@ -1507,5 +1508,26 @@ export const api = {
       headers: getHeaders(),
     });
     return handleResponse<PushEstadoUsuario>(res);
+  },
+
+  async desuscribirDispositivoPush(dispositivoId: number, endpointActual?: string | null): Promise<PushEstadoUsuario> {
+    const qs = endpointActual ? `?endpointActual=${encodeURIComponent(endpointActual)}` : '';
+    const res = await apiFetch(`${API_BASE_URL}/notificaciones/push/dispositivos/${dispositivoId}${qs}`, {
+      method: 'DELETE',
+      headers: getHeaders(),
+    });
+    return handleResponse<PushEstadoUsuario>(res);
+  },
+
+  async enviarPruebaPush(dispositivoId?: number, endpointActual?: string | null): Promise<PushDiagnosticoEnvio> {
+    const params = new URLSearchParams();
+    if (dispositivoId !== undefined) params.set('dispositivoId', String(dispositivoId));
+    if (endpointActual) params.set('endpointActual', endpointActual);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await apiFetch(`${API_BASE_URL}/notificaciones/push/prueba${qs}`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    return handleResponse<PushDiagnosticoEnvio>(res);
   }
 };
